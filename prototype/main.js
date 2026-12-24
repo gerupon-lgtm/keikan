@@ -1,7 +1,9 @@
-import { VERSION, STAGE } from './version.js?v=trial-0.1.1';
-import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.1.1';
-import * as db from './db.js?v=trial-0.1.1';
-import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.1.1';
+import { VERSION, STAGE } from './version.js?v=trial-0.2.0';
+import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.2.0';
+import * as db from './db.js?v=trial-0.2.0';
+import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.2.0';
+import * as notify from './notify.js?v=trial-0.2.0';
+import { notifyBody, notifiedBody } from './notify-view.js?v=trial-0.2.0';
 
 const $ = (s, r = document) => r.querySelector(s);
 const app = $('#app');
@@ -52,7 +54,7 @@ const updateBar = () => (waiting ? '<div class="updatebar"><span>新しい版が
 function shell(current, body) {
   document.body.className = 'main';
   app.innerHTML = `${updateBar()}<header class="top"><div class="brand"><img src="./icons/icon.svg" alt="">ケイカン</div><span class="badge wait">検証版</span>
-    <nav class="nav" aria-label="主な画面"><a href="#/" ${current === 'list' ? 'aria-current="page"' : ''}>契約一覧</a><a href="#/check" ${current === 'check' ? 'aria-current="page"' : ''}>検証</a></nav>
+    <nav class="nav" aria-label="主な画面"><a href="#/" ${current === 'list' ? 'aria-current="page"' : ''}>契約一覧</a><a href="#/notify" ${current === 'notify' ? 'aria-current="page"' : ''}>通知</a><a href="#/check" ${current === 'check' ? 'aria-current="page"' : ''}>検証</a></nav>
     <span class="grow"></span><a class="btn main" style="text-decoration:none" href="#/new">＋ 契約を追加</a></header>
     <div class="warnbar">試作です。実際の契約は入れず、架空の内容で試してください。</div>
     <main>${body}</main><footer><span>${VERSION}　${STAGE}</span><span>© 2026 SIKUMI LAB</span></footer>`;
@@ -90,7 +92,7 @@ async function viewForm(id) {
     <div class="f"><label for="cycle">周期</label><select id="cycle"><option value="month" ${v.cycle === 'month' ? 'selected' : ''}>毎月</option><option value="year" ${v.cycle === 'year' ? 'selected' : ''}>毎年</option></select></div></div>
     ${pickField('deadline', '申込期限', 'date', isoToField(v.deadline), '変更や解約を申し込める最後の日')}
     ${pickField('endDate', '契約終了日', 'date', isoToField(v.endDate), '契約が終わる日')}
-    ${pickField('notifyTime', '通知時刻', 'time', v.notifyTime, '日本時間。今は保存だけで、通知は届きません')}
+    ${pickField('notifyTime', '通知時刻', 'time', v.notifyTime, '日本時間。今は保存だけで、この時刻の通知はまだ届きません')}
     <div class="f"><label for="memo">備考<span class="opt">任意</span></label><textarea id="memo" maxlength="2000">${esc(v.memo)}</textarea></div>
     <div class="acts"><button type="button" class="btn" data-act="back">キャンセル</button><button class="btn main" type="submit">${c ? '保存する' : '登録する'}</button></div></form></main>`;
   const f = $('form');
@@ -193,10 +195,12 @@ function go(h) { if (location.hash === h) render(); else location.hash = h; }
 async function render() {
   route = location.hash || '#/';
   try {
-    const m = route.match(/^#\/edit\/([\w-]+)$/);
+    const m = route.match(/^#\/edit\/([\w-]+)$/), seen = route.match(/^#\/notified\/([\w-]+)$/);
     if (route === '#/new') await viewForm();
     else if (m) await viewForm(m[1]);
     else if (route === '#/check') await viewCheck();
+    else if (route === '#/notify') shell('notify', await notifyBody({ contracts: await db.listContracts(), esc, jst }));
+    else if (seen) shell('notify', await notifiedBody(seen[1], { contracts: await db.listContracts(), esc, jst }));
     else await viewList();
   } catch (e) {
     document.body.className = '';
@@ -238,7 +242,20 @@ document.addEventListener('click', async (e) => {
   if (act === 'back') { if (await mayLeave()) go('#/'); }
   if (act === 'reload') location.reload();
   if (act === 'sample') { b.disabled = true; try { await addSamples(); go('#/'); } catch (x) { b.disabled = false; toast(`入れられませんでした。${x.message}`); } }
-  if (act === 'clear' && await ask('契約をすべて消しますか？', 'この端末の試作に入れた契約と保存の記録を消します。元に戻せません。', 'すべて消す', '戻る', true)) { await db.clearContracts(); channel?.postMessage('changed'); toast('契約を消しました。'); render(); }
+  if (act === 'clear' && await ask('契約をすべて消しますか？', 'この端末の試作に入れた契約と保存の記録を消します。元に戻せません。', 'すべて消す', '戻る', true)) { await db.clearContracts(); await notify.cancel((x) => x.contractId).catch(() => {}); syncNotify(); channel?.postMessage('changed'); toast('契約を消しました。'); render(); }
+  if (act?.startsWith('notify-')) {
+    b.disabled = true;
+    try {
+      if (act === 'notify-on') { await notify.enable(); toast('通知を設定しました。'); }
+      if (act === 'notify-off' && await ask('通知を止めますか？', 'この端末の予約も取り消します。契約はそのまま残ります。', '止める')) { await notify.disable(); toast('通知を止めました。'); }
+      if (act === 'notify-reserve') await notify.reserve({ contractId: $('#target').value || null, scheduledAt: new Date(Date.now() + Number($('#delay').value) * 60_000).toISOString() });
+      if (act === 'notify-cancel') await notify.cancel((x) => x.id === b.dataset.id);
+      if (act === 'notify-retry') await notify.retryNow();
+    } catch (x) { toast(x.message); }
+    channel?.postMessage('changed');
+    await render();
+    syncNotify();
+  }
   if (act === 'copy') {
     const t = $('#report'); t.value = await report(); t.hidden = false;
     try { await navigator.clipboard.writeText(t.value); toast('コピーしました。チャットに貼ってください。'); } catch { t.focus(); t.select(); toast('下の文章を選んでコピーしてください。'); }
@@ -250,7 +267,25 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'update' && await mayLeave()) { b.disabled = true; updating = true; waiting?.postMessage('activate'); }
 });
-document.addEventListener('change', (e) => { if (e.target.id === 'fail') failNext = e.target.checked; });
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'fail') failNext = e.target.checked;
+  if (e.target.id === 'show-name') notify.setShowName(e.target.checked).catch(() => toast('設定を保存できませんでした。'));
+});
+
+/** 送信待ちを送り、残りがあれば次の時刻にもう一度試す。契約の画面は待たせない。 */
+let notifyTimer;
+async function syncNotify() {
+  try {
+    await notify.check();
+    if (await notify.flush()) { channel?.postMessage('changed'); if (!form && route.startsWith('#/notif')) render(); }
+    const { outbox } = await notify.snapshot();
+    clearTimeout(notifyTimer);
+    if (outbox.length) notifyTimer = setTimeout(syncNotify, Math.max(1000, Math.min(...outbox.map((o) => o.nextAt)) - Date.now()));
+  } catch { /* 通知側の不調で契約の操作を止めない */ }
+}
+addEventListener('online', () => { notify.retryNow().then(syncNotify, () => {}); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNotify(); });
+navigator.serviceWorker?.addEventListener('message', (e) => { if (typeof e.data?.open === 'string' && /^#\/notif/.test(e.data.open)) go(e.data.open); });
 channel?.addEventListener('message', () => { if (!form) render(); });
 
 let updating = false;
@@ -272,4 +307,5 @@ async function startWorker() {
   await render();
   if (boot?.match === false) toast('保存した内容と一致しません。検証画面を確認してください。');
   startWorker().catch(() => {});
+  syncNotify();
 })();

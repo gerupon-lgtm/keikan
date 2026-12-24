@@ -1,5 +1,5 @@
 // 端末内データベース。契約と変更記録は必ず同じ処理で確定する。
-import { VERSION } from './version.js?v=trial-0.1.1';
+import { VERSION } from './version.js?v=trial-0.2.0';
 export const DB_NAME = 'keikan-trial';
 export const DB_VERSION = 1;
 let opening;
