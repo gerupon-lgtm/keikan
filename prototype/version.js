@@ -1,0 +1,3 @@
+// 版の表示・キャッシュ名・読み込みURLは tools/set-version.mjs でまとめて更新する。
+export const VERSION = 'trial-0.1.0';
+export const STAGE = '第1段階　端末保存';
