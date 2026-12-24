@@ -53,6 +53,8 @@ form{max-width:640px}
 input[type=text],select,textarea{width:100%;border:1px solid #b3c1d6;border-radius:10px;background:#fff;padding:10px 12px;min-height:48px}
 textarea{min-height:88px;resize:vertical}
 [aria-invalid=true]{border-color:var(--red)!important;background:#fffafa}
+/* 指で触ったときの全選択の見た目 */
+input.all{color:#fff;caret-color:transparent;background:linear-gradient(#1a63d8,#1a63d8) 12px 50%/var(--w) 1.5em no-repeat #fff}
 .err{color:var(--red);font-size:14px;margin:5px 0 0}.err:empty{display:none}
 .hint{color:var(--sub);font-size:14px;margin:5px 0 0}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}

@@ -1,4 +1,4 @@
-const VERSION = 'trial-0.1.0';
+const VERSION = 'trial-0.1.1';
 const CACHE = `keikan-${VERSION}`;
 const Q = `?v=${VERSION}`;
 const FILES = ['./', `./style.css${Q}`, `./main.js${Q}`, `./version.js${Q}`, `./dates.js${Q}`, `./db.js${Q}`, `./fields.js${Q}`,

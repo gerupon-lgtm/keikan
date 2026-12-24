@@ -1,7 +1,7 @@
-import { VERSION, STAGE } from './version.js?v=trial-0.1.0';
-import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.1.0';
-import * as db from './db.js?v=trial-0.1.0';
-import { attachPickerField } from './fields.js?v=trial-0.1.0';
+import { VERSION, STAGE } from './version.js?v=trial-0.1.1';
+import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.1.1';
+import * as db from './db.js?v=trial-0.1.1';
+import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.1.1';
 
 const $ = (s, r = document) => r.querySelector(s);
 const app = $('#app');
@@ -26,7 +26,8 @@ const CHECKS = [
   ['restart', 'アプリを完全に閉じて開き直しても、2件と変更した内容が残っている'],
   ['offline', '機内モードで開いて編集し、閉じて開き直しても残っている'],
   ['date', '日付は8桁、時刻は4桁の数字だけで入力できる'],
-  ['select', '欄を最初に触ると全部選ばれ、もう一度触ると途中を直せる'],
+  ['select2', '日付・時刻・金額の欄を触ると全部選ばれ、コピーなどのメニューが出ない'],
+  ['partial', '選ばれた欄をもう一度触ると、途中の数字を直せる'],
   ['picker', 'カレンダーと時計で選べて、取り消すと元の値のまま'],
   ['home', 'ホーム画面（PCはアプリとして）に追加して使える'],
   ['look', '文字やボタンが重ならず、片手でも操作できる'],
@@ -94,6 +95,7 @@ async function viewForm(id) {
     <div class="acts"><button type="button" class="btn" data-act="back">キャンセル</button><button class="btn main" type="submit">${c ? '保存する' : '登録する'}</button></div></form></main>`;
   const f = $('form');
   const cancels = [...f.querySelectorAll('[data-field]')].map(attachPickerField);
+  cancels.push(attachSelectAll($('#amount')));
   const read = () => ({ name: $('#name').value, direction: f.elements.direction.value, amount: $('#amount').value, cycle: $('#cycle').value, deadline: $('#deadline').value, endDate: $('#endDate').value, notifyTime: $('#notifyTime').value, memo: $('#memo').value });
   const start = JSON.stringify(read());
   const me = { id: c?.id ?? newId(), baseRev: c?.rev ?? 0, opId: newId(), busy: false, dirty: () => JSON.stringify(read()) !== start, stop: () => cancels.forEach((x) => x()) };

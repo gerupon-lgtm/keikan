@@ -22,6 +22,6 @@
 |---|---|
 | 手元で開く | `npx serve prototype` |
 | 試験 | `node --test tests/*.test.mjs` |
-| 版を上げる | `node tools/set-version.mjs trial-0.1.1` |
+| 版を上げる | `node tools/set-version.mjs trial-0.1.2` |
 
 配布するたびに版を上げます。画面の版、読み込みURL、圏外用の保存名がまとめて変わります。
