@@ -1,6 +1,7 @@
 // 通知の登録・予約・取消。契約の保存場所とは分け、通知側が失敗しても契約に影響させない。
 // サーバーへ渡すのは、端末の配信先・無作為な番号・日時だけ。
-import { API_ORIGIN, APP_ID, NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.2.1';
+import { KINDS, definition, openFrom } from './schedule.js?v=trial-0.3.0';
+import { API_ORIGIN, APP_ID, NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.3.0';
 const NAME = 'keikan-trial-notify';
 const now = () => new Date().toISOString();
 let opening;
@@ -56,9 +57,41 @@ const forServer = (s) => { const j = s.toJSON(); return { endpoint: j.endpoint, 
 const bytes = (b64) => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
 export const snapshot = () => tx(async (s) => {
-  const [device, showName, reminders, outbox, log] = await Promise.all([req(s.state.get('device')), req(s.state.get('showName')), req(s.reminders.getAll()), req(s.outbox.getAll()), req(s.log.getAll())]);
-  return { device: device?.value ?? null, showName: showName?.value === true, reminders: reminders.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)), outbox, log };
+  const [schedules, device, showName, reminders, outbox, log] = await Promise.all([listSchedules(s), req(s.state.get('device')), req(s.state.get('showName')), req(s.reminders.getAll()), req(s.outbox.getAll()), req(s.log.getAll())]);
+  return { schedules, device: device?.value ?? null, showName: showName?.value === true, reminders: reminders.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)), outbox, log };
 }, 'readonly');
+/** 契約と種類ごとに1つ。サーバーに預けた規則の控えと、反映の状態。 */
+const keyOf = (x) => `schedule:${x.contractId}:${x.kind}`;
+const listSchedules = async (s) => (await req(s.state.getAll(IDBKeyRange.bound('schedule:', 'schedule:~')))).map((x) => x.value);
+const putSchedule = (s, value) => req(s.state.put({ key: keyOf(value), value }));
+export const isPending = (x) => x.sent < x.revision;
+export const getGroup = (id) => tx(async (s) => (await req(s.state.get(`group:${id}`)))?.value.ids ?? [], 'readonly');
+/**
+ * 契約の内容から預ける規則を作り、違いがあれば版を1つ進める。毎回全体を作り直すので、
+ * 途中で閉じても、次に開いたときに必ず追いつく。
+ */
+export const reconcile = (contracts) => tx(async (s) => {
+  if (!(await req(s.state.get('device')))) return false;
+  let changed = false;
+  const put = async (x) => { changed = true; await putSchedule(s, x); };
+  const old = new Map((await listSchedules(s)).map((x) => [keyOf(x), x]));
+  for (const c of contracts) for (const kind of KINDS) {
+    const key = keyOf({ contractId: c.id, kind }), cur = old.get(key), want = definition(c, kind), open = openFrom(c, kind);
+    old.delete(key);
+    if (!cur && !want) continue;
+    const def = want ?? { ...cur.def, status: 'stopped' };
+    if (!cur) await put({ id: crypto.randomUUID(), contractId: c.id, kind, revision: 1, sent: 0, def, openFrom: open, nextAt: null, tries: 0, retryAt: 0, error: '' });
+    else if (JSON.stringify(cur.def) !== JSON.stringify(def)) await put({ ...cur, def, openFrom: open, revision: cur.revision + 1, tries: 0, retryAt: 0, error: '' });
+    else if (cur.openFrom !== open) await put({ ...cur, openFrom: open });
+  }
+  // 契約がなくなった分は止める。サーバーに届いたら控えを消す。
+  for (const cur of old.values()) {
+    if (cur.def.status !== 'stopped') await put({ ...cur, gone: true, def: { ...cur.def, status: 'stopped' }, openFrom: null, revision: cur.revision + 1, tries: 0, retryAt: 0, error: '' });
+    else if (!isPending(cur)) { changed = true; await req(s.state.delete(keyOf(cur))); }
+    else if (!cur.gone) await put({ ...cur, gone: true });
+  }
+  return changed;
+});
 export const getReminder = (id) => tx((s) => req(s.reminders.get(id)), 'readonly');
 export const setShowName = (value) => tx((s) => req(s.state.put({ key: 'showName', value })));
 export const isLive = (r) => r.status === 'waiting' || r.status === 'reserved';
@@ -87,6 +120,7 @@ export async function enable() {
 }
 /** 古い端末登録を片付ける。送信待ちは破棄し、登録の無効化（予約も取り消される）だけを残す。 */
 async function retire(s, device) {
+  for (const x of await listSchedules(s)) await req(s.state.delete(keyOf(x)));
   for (const o of await req(s.outbox.getAll())) if (o.kind !== 'disable') await req(s.outbox.delete(o.n));
   for (const r of await req(s.reminders.getAll())) if (isLive(r)) await req(s.reminders.put({ ...r, status: 'cancelled', cancelledAt: now() }));
   await req(s.outbox.add({ kind: 'disable', opId: crypto.randomUUID(), cred: { deviceId: device.deviceId, deviceSecret: device.deviceSecret }, tries: 0, nextAt: 0 }));
@@ -179,6 +213,52 @@ async function settle(o, error) {
     await note(s, `送信できない：${error.message}`, o.reminderId);
   });
 }
+const NEVER = 8.64e15;
+/** 送信中に内容が変わっても、送った版までしか「反映済み」にしない。 */
+async function sendSchedule(x) {
+  const device = (await snapshot()).device;
+  let answer, error, server = 0;
+  try {
+    answer = await call('PUT', `/schedules/${x.id}`, { secret: device.deviceSecret, body: { deviceId: device.deviceId, revision: x.revision, ...x.def } });
+  } catch (e) { error = e; }
+  if (error?.code === 'STALE_REVISION') try { server = (await readSchedule(x, device)).revision; } catch (e) { error = e; }
+  await tx(async (s) => {
+    const cur = (await listSchedules(s)).find((y) => y.id === x.id), now_ = (await req(s.state.get('device')))?.value;
+    if (!cur || now_?.deviceId !== device.deviceId) return;
+    if (!error) {
+      if (cur.gone && cur.revision === x.revision) await req(s.state.delete(keyOf(cur)));
+      else await putSchedule(s, { ...cur, sent: x.revision, tries: 0, retryAt: 0, error: '', ...(cur.revision === x.revision ? { nextAt: answer.nextAt, checkedAt: Date.now() } : {}) });
+      await note(s, '繰り返しの設定がサーバーに届いた', x.id);
+    } else if (server) await putSchedule(s, { ...cur, revision: Math.max(server, cur.revision) + 1 });
+    // サーバー側で見つからない番号は使い回さない。
+    else if (error.code === 'SCHEDULE_NOT_FOUND') await putSchedule(s, { ...cur, id: crypto.randomUUID(), revision: 1, sent: 0 });
+    else if (error.status === 401 || error.code === 'DEVICE_NOT_FOUND') {
+      for (const y of await listSchedules(s)) await req(s.state.delete(keyOf(y)));
+      await req(s.state.delete('device'));
+      await note(s, `送信できない：${error.message}`, x.id);
+    } else {
+      const tries = cur.tries + 1, wait = error.retryAfter ? error.retryAfter * 1000 : Math.min(300_000, 5000 * 2 ** (tries - 1));
+      await putSchedule(s, { ...cur, tries, error: error.message, retryAt: error.retryable ? Date.now() + wait : error.code === 'APP_NOT_FOUND' ? Date.now() + 3600e3 : NEVER });
+    }
+  });
+}
+const readSchedule = (x, device) => call('GET', `/schedules/${x.id}?deviceId=${device.deviceId}`, { secret: device.deviceSecret });
+/** 予定を過ぎた分だけ、次の予定を聞き直す。見られなくても通知には影響しない。 */
+export async function refresh() {
+  const { schedules, device } = await snapshot();
+  let changed = false;
+  for (const x of schedules) {
+    if (isPending(x) || !x.nextAt || Date.parse(x.nextAt) > Date.now() + 300_000 || Date.now() - (x.checkedAt ?? 0) < 300_000) continue;
+    const answer = await readSchedule(x, device).catch(() => null);
+    if (!answer) return changed;
+    await tx(async (s) => {
+      const cur = (await listSchedules(s)).find((y) => y.id === x.id);
+      if (cur && !isPending(cur)) await putSchedule(s, { ...cur, nextAt: answer.nextAt, checkedAt: Date.now() });
+    });
+    changed = true;
+  }
+  return changed;
+}
 let running;
 /** 送信待ちを古い順に送る。画面が複数あっても同時には送らない。 */
 export function flush() {
@@ -186,8 +266,14 @@ export function flush() {
     const work = async () => {
       let changed = false;
       for (;;) {
-        const o = (await snapshot()).outbox.find((x) => x.nextAt <= Date.now());
-        if (!o) return changed;
+        const { outbox, schedules } = await snapshot(), o = outbox.find((x) => x.nextAt <= Date.now());
+        if (!o) {
+          const x = schedules.find((y) => isPending(y) && y.retryAt <= Date.now());
+          if (!x) return changed;
+          await sendSchedule(x);
+          changed = true;
+          continue;
+        }
         let error;
         try { await send(o); } catch (e) { error = e instanceof NotifyError ? e : new NotifyError('通知の送信に失敗しました。'); }
         await settle(o, error);
@@ -198,4 +284,10 @@ export function flush() {
   })().finally(() => { running = undefined; });
   return running;
 }
-export const retryNow = () => tx(async (s) => { for (const o of await req(s.outbox.getAll())) await req(s.outbox.put({ ...o, nextAt: 0 })); });
+/** 次に送る時刻。送信待ちがなければ null。 */
+export async function nextTry() {
+  const { outbox, schedules } = await snapshot();
+  const at = Math.min(...outbox.map((o) => o.nextAt), ...schedules.filter(isPending).map((x) => x.retryAt));
+  return at < NEVER ? at : null;
+}
+export const retryNow = () => tx(async (s) => { for (const x of await listSchedules(s)) if (isPending(x)) await putSchedule(s, { ...x, retryAt: 0 }); for (const o of await req(s.outbox.getAll())) await req(s.outbox.put({ ...o, nextAt: 0 })); });

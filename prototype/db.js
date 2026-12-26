@@ -1,5 +1,5 @@
 // 端末内データベース。契約と変更記録は必ず同じ処理で確定する。
-import { VERSION } from './version.js?v=trial-0.2.1';
+import { VERSION } from './version.js?v=trial-0.3.0';
 export const DB_NAME = 'keikan-trial';
 export const DB_VERSION = 1;
 let opening;
@@ -59,16 +59,25 @@ export class StaleError extends Error {}
  * 契約を1件保存する。同じ opId の再実行は1回分として扱う。
  * baseRev が保存済みの版と違うときは上書きしない。
  */
-export function saveContract(input, { opId, baseRev = 0, failForTest = false }) {
+export const saveContract = (input, { opId, baseRev = 0, failForTest = false }) => write(input.id, opId, (cur) => {
+  if ((cur?.rev ?? 0) !== baseRev) throw new StaleError('別の画面で変更されています。');
+  return { input, kind: cur ? '編集' : '登録' };
+}, failForTest);
+/** 最新の内容に、済みや保留だけを重ねる。ほかの画面の変更を消さない。 */
+export const updateContract = (id, change, { opId, kind }) => write(id, opId, (cur) => {
+  if (!cur) throw new Error('この契約は見つかりませんでした。');
+  return { input: change(cur), kind };
+});
+function write(id, opId, decide, failForTest = false) {
   return tx(['contracts', 'operations', 'meta'], 'readwrite', async (t) => {
     const cs = t.objectStore('contracts'), os = t.objectStore('operations');
-    if (await req(os.get(opId))) return req(cs.get(input.id));
-    const cur = await req(cs.get(input.id));
-    if ((cur?.rev ?? 0) !== baseRev) throw new StaleError('別の画面で変更されています。');
+    const cur = await req(cs.get(id));
+    if (await req(os.get(opId))) return cur;
+    const { input, kind } = decide(cur);
     const at = new Date().toISOString();
-    const next = { ...cur, ...input, rev: baseRev + 1, createdAt: cur?.createdAt ?? at, updatedAt: at };
+    const next = { ...cur, ...input, rev: (cur?.rev ?? 0) + 1, createdAt: cur?.createdAt ?? at, updatedAt: at };
     await req(cs.put(next));
-    await req(os.add({ opId, at, kind: cur ? '編集' : '登録', contractId: next.id, rev: next.rev, appVersion: VERSION }));
+    await req(os.add({ opId, at, kind, contractId: next.id, rev: next.rev, appVersion: VERSION }));
     if (failForTest) throw new Error('試験用に保存を失敗させました。');
     await req(t.objectStore('meta').put({ key: 'ledger', fingerprint: fingerprint(await req(cs.getAll())), savedAt: at }));
     return next;

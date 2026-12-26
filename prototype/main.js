@@ -1,15 +1,18 @@
-import { VERSION, STAGE } from './version.js?v=trial-0.2.1';
-import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.2.1';
-import * as db from './db.js?v=trial-0.2.1';
-import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.2.1';
-import * as notify from './notify.js?v=trial-0.2.1';
-import { notifyBody, notifiedBody } from './notify-view.js?v=trial-0.2.1';
+import { VERSION, STAGE } from './version.js?v=trial-0.3.0';
+import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.3.0';
+import * as db from './db.js?v=trial-0.3.0';
+import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.3.0';
+import * as notify from './notify.js?v=trial-0.3.0';
+import { actionsBody } from './actions-view.js?v=trial-0.3.0';
+import { switchPeriods, payOn } from './schedule.js?v=trial-0.3.0';
+import { notifyBody, notifiedBody } from './notify-view.js?v=trial-0.3.0';
 
 const $ = (s, r = document) => r.querySelector(s);
 const app = $('#app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const newId = () => crypto.randomUUID();
 const jst = (iso) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(iso));
+const short = (iso) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
 const displayMode = () => (matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'ホーム画面版（アプリ）' : '通常のブラウザ');
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel('keikan-trial') : null;
 
@@ -52,12 +55,16 @@ function ask(title, text, yes, no = '戻る', danger = false) {
 const updateBar = () => (waiting ? '<div class="updatebar"><span>新しい版があります。</span><button class="btn" data-act="update">更新する</button></div>' : '');
 
 function shell(current, body) {
+  // 裏の送信が終わって描き直すときに、開いていた説明や一覧を閉じない。
+  const opened = current === shell.last ? [...app.querySelectorAll('details')].map((d) => d.open) : [];
+  shell.last = current;
   document.body.className = 'main';
   app.innerHTML = `${updateBar()}<header class="top"><div class="brand"><img src="./icons/icon.svg" alt="">ケイカン</div><span class="badge wait">検証版</span>
-    <nav class="nav" aria-label="主な画面"><a href="#/" ${current === 'list' ? 'aria-current="page"' : ''}>契約一覧</a><a href="#/notify" ${current === 'notify' ? 'aria-current="page"' : ''}>通知</a><a href="#/check" ${current === 'check' ? 'aria-current="page"' : ''}>検証</a></nav>
+    <nav class="nav" aria-label="主な画面"><a href="#/" ${current === 'list' ? 'aria-current="page"' : ''}>契約一覧</a><a href="#/actions" ${current === 'actions' ? 'aria-current="page"' : ''}>対応</a><a href="#/notify" ${current === 'notify' ? 'aria-current="page"' : ''}>通知</a><a href="#/check" ${current === 'check' ? 'aria-current="page"' : ''}>検証</a></nav>
     <span class="grow"></span><a class="btn main" style="text-decoration:none" href="#/new">＋ 契約を追加</a></header>
     <div class="warnbar">試作です。実際の契約は入れず、架空の内容で試してください。</div>
     <main>${body}</main><footer><span>${VERSION}　${STAGE}</span><span>© 2026 SIKUMI LAB</span></footer>`;
+  app.querySelectorAll('details').forEach((d, i) => { d.open = opened[i] ?? false; });
 }
 const kind = (c) => (c.direction === 'pay' ? '支払' : '受取');
 const cycle = (c) => (c.cycle === 'year' ? '年額' : '月額');
@@ -83,6 +90,7 @@ async function viewForm(id) {
   const c = id ? await db.getContract(id) : null;
   if (id && !c) { toast('この契約は見つかりませんでした。'); go('#/'); return; }
   const v = c ?? { name: '', direction: 'pay', amount: '', cycle: 'month', endDate: '', deadline: '', notifyTime: '09:00', memo: '' };
+  const payShift = v.payShift ?? 'none', noticeOn = payOn(v);
   document.body.className = 'edit';
   app.innerHTML = `${updateBar()}<header class="top"><button class="btn" data-act="back">戻る</button><h1>${c ? '契約を編集' : '契約を追加'}</h1></header><main><form novalidate>
     <div class="alert" role="alert" hidden></div>
@@ -92,36 +100,43 @@ async function viewForm(id) {
     <div class="f"><label for="cycle">周期</label><select id="cycle"><option value="month" ${v.cycle === 'month' ? 'selected' : ''}>毎月</option><option value="year" ${v.cycle === 'year' ? 'selected' : ''}>毎年</option></select></div></div>
     ${pickField('deadline', '申込期限', 'date', isoToField(v.deadline), '変更や解約を申し込める最後の日')}
     ${pickField('endDate', '契約終了日', 'date', isoToField(v.endDate), '契約が終わる日')}
-    ${pickField('notifyTime', '通知時刻', 'time', v.notifyTime, '日本時間。今は保存だけで、この時刻の通知はまだ届きません')}
+    ${pickField('notifyTime', '通知時刻', 'time', v.notifyTime, '日本時間。この契約の通知に使います')}
+    <fieldset><legend>申込期限の通知</legend><label class="switch"><input type="checkbox" id="noticeDeadline" ${v.noticeDeadline === false ? '' : 'checked'}>7日前と当日、過ぎたら3日ごとに知らせる</label></fieldset>
+    <fieldset><legend>支払・受取日の通知</legend><label class="switch"><input type="checkbox" id="noticePay" ${noticeOn ? 'checked' : ''}>当日と、済みにするまで3日ごとに知らせる</label>
+    ${pickField('payFirst', '最初の支払・受取日', 'date', isoToField(v.payFirst ?? ''), 'この日をもとに、毎月または毎年くり返します')}
+    <label class="switch"><input type="checkbox" id="payMonthEnd" ${v.payMonthEnd ? 'checked' : ''}>毎回、月の最後の日にする</label>
+    <div class="f" style="margin:10px 0 0"><label for="payShift">土日・祝日に当たるとき</label><select id="payShift">${[['none', 'そのまま'], ['before', '直前の平日にする'], ['after', '直後の平日にする']].map(([k, t]) => `<option value="${k}" ${payShift === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div></fieldset>
     <div class="f"><label for="memo">備考<span class="opt">任意</span></label><textarea id="memo" maxlength="2000">${esc(v.memo)}</textarea></div>
     <div class="acts"><button type="button" class="btn" data-act="back">キャンセル</button><button class="btn main" type="submit">${c ? '保存する' : '登録する'}</button></div></form></main>`;
   const f = $('form');
   const cancels = [...f.querySelectorAll('[data-field]')].map(attachPickerField);
   cancels.push(attachSelectAll($('#amount')));
-  const read = () => ({ name: $('#name').value, direction: f.elements.direction.value, amount: $('#amount').value, cycle: $('#cycle').value, deadline: $('#deadline').value, endDate: $('#endDate').value, notifyTime: $('#notifyTime').value, memo: $('#memo').value });
+  const read = () => ({ name: $('#name').value, direction: f.elements.direction.value, amount: $('#amount').value, cycle: $('#cycle').value, deadline: $('#deadline').value, endDate: $('#endDate').value, notifyTime: $('#notifyTime').value, memo: $('#memo').value, payFirst: $('#payFirst').value, payMonthEnd: $('#payMonthEnd').checked, payShift: $('#payShift').value, noticeDeadline: $('#noticeDeadline').checked, noticePay: $('#noticePay').checked });
   const start = JSON.stringify(read());
   const me = { id: c?.id ?? newId(), baseRev: c?.rev ?? 0, opId: newId(), busy: false, dirty: () => JSON.stringify(read()) !== start, stop: () => cancels.forEach((x) => x()) };
   form = me;
   const setErr = (k, msg) => { $(`#${k}-e`).textContent = msg; if (msg) $('#' + k).setAttribute('aria-invalid', 'true'); else $('#' + k).removeAttribute('aria-invalid'); };
-  const hints = { deadline: $('#deadline-h').textContent, endDate: $('#endDate-h').textContent };
+  const hints = { deadline: $('#deadline-h').textContent, endDate: $('#endDate-h').textContent, payFirst: $('#payFirst-h').textContent };
   const showDay = (k) => { const p = parseDateField($('#' + k).value); $(`#${k}-h`).textContent = p.ok && p.value ? withWeekday(p.value) : hints[k]; };
-  showDay('deadline'); showDay('endDate');
+  Object.keys(hints).forEach(showDay);
   f.addEventListener('fieldchange', (e) => { setErr(e.target.id, ''); if (hints[e.target.id]) showDay(e.target.id); });
   f.addEventListener('focusout', (e) => {
     const k = e.target.id;
-    if (!['deadline', 'endDate', 'notifyTime'].includes(k)) return;
+    if (!['deadline', 'endDate', 'payFirst', 'notifyTime'].includes(k)) return;
     const p = (k === 'notifyTime' ? parseTimeField : parseDateField)(e.target.value);
     setErr(k, p.ok ? '' : p.error);
   });
   $('#name').addEventListener('input', () => setErr('name', ''));
+  $('#noticePay').addEventListener('change', () => setErr('payFirst', ''));
   $('#amount').addEventListener('input', () => setErr('amount', ''));
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (me.busy) return;
-    const x = read(), out = { id: me.id, direction: x.direction, cycle: x.cycle, memo: x.memo };
+    const x = read(), out = { id: me.id, direction: x.direction, cycle: x.cycle, memo: x.memo, payMonthEnd: x.payMonthEnd, payShift: x.payShift, noticeDeadline: x.noticeDeadline, payPeriods: switchPeriods(v.payPeriods, x.noticePay, todayJst()) };
     out.name = x.name.trim();
     const errs = { name: out.name ? '' : '契約名を入力してください。' };
-    for (const [k, p] of [['amount', parseAmount(x.amount)], ['deadline', parseDateField(x.deadline)], ['endDate', parseDateField(x.endDate)], ['notifyTime', parseTimeField(x.notifyTime)]]) { errs[k] = p.ok ? '' : p.error; out[k] = p.value; }
+    for (const [k, p] of [['amount', parseAmount(x.amount)], ['deadline', parseDateField(x.deadline)], ['endDate', parseDateField(x.endDate)], ['payFirst', parseDateField(x.payFirst)], ['notifyTime', parseTimeField(x.notifyTime)]]) { errs[k] = p.ok ? '' : p.error; out[k] = p.value; }
+    if (x.noticePay && !out.payFirst && !errs.payFirst) errs.payFirst = '通知するには、最初の支払・受取日が必要です。';
     Object.entries(errs).forEach(([k, m]) => setErr(k, m));
     const bad = Object.keys(errs).find((k) => errs[k]);
     if (bad) { $('#' + bad).focus(); $('#' + bad).scrollIntoView({ block: 'center' }); return; }
@@ -135,6 +150,7 @@ async function viewForm(id) {
       channel?.postMessage('changed');
       toast('この端末に保存しました。');
       go('#/');
+      syncNotify();
       navigator.storage?.persist?.().catch(() => {});
     } catch (err) {
       me.busy = false; b.disabled = false; failNext = false;
@@ -189,6 +205,7 @@ async function addSamples() {
   for (const s of SAMPLES) await db.saveContract({ id: newId(), ...s }, { opId: newId() });
   channel?.postMessage('changed');
   toast('架空の契約を2件入れました。');
+  syncNotify();
 }
 
 function go(h) { if (location.hash === h) render(); else location.hash = h; }
@@ -196,11 +213,13 @@ async function render() {
   route = location.hash || '#/';
   try {
     const m = route.match(/^#\/edit\/([\w-]+)$/), seen = route.match(/^#\/notified\/([\w-]+)$/);
+    const view = async () => { const [contracts, n, health] = await Promise.all([db.listContracts(), notify.snapshot().catch(() => ({ schedules: [] })), notify.health().catch(() => 'off')]); return { contracts, esc, jst, short, schedules: n.schedules, health }; };
     if (route === '#/new') await viewForm();
     else if (m) await viewForm(m[1]);
     else if (route === '#/check') await viewCheck();
-    else if (route === '#/notify') shell('notify', await notifyBody({ contracts: await db.listContracts(), esc, jst }));
-    else if (seen) shell('notify', await notifiedBody(seen[1], { contracts: await db.listContracts(), esc, jst }));
+    else if (route === '#/notify') shell('notify', await notifyBody(await view()));
+    else if (route === '#/actions') { const ctx = await view(); shell('actions', actionsBody(ctx.contracts, ctx)); }
+    else if (seen) shell('actions', await notifiedBody(seen[1], await view()));
     else await viewList();
   } catch (e) {
     document.body.className = '';
@@ -243,6 +262,27 @@ document.addEventListener('click', async (e) => {
   if (act === 'reload') location.reload();
   if (act === 'sample') { b.disabled = true; try { await addSamples(); go('#/'); } catch (x) { b.disabled = false; toast(`入れられませんでした。${x.message}`); } }
   if (act === 'clear' && await ask('契約をすべて消しますか？', 'この端末の試作に入れた契約と保存の記録を消します。元に戻せません。', 'すべて消す', '戻る', true)) { await db.clearContracts(); await notify.cancel((x) => x.contractId).catch(() => {}); syncNotify(); channel?.postMessage('changed'); toast('契約を消しました。'); render(); }
+  if (act === 'done' || act === 'hold') {
+    b.disabled = true;
+    const { id, kind, key, on, hold } = b.dataset;
+    try {
+      if (act === 'done') await db.updateContract(id, (c) => {
+        const done = { ...c.done }, past = c.hold?.[kind] && Date.parse(c.hold[kind]) <= Date.now();
+        if (kind === 'deadline') done.deadline = on ? key : '';
+        else done.pay = on ? [...new Set([...(done.pay ?? []), key])].sort() : (done.pay ?? []).filter((k) => k !== key);
+        return { done, ...(past && !on ? { hold: { ...c.hold, [kind]: '' } } : {}) };
+      }, { opId: newId(), kind: on ? '済み' : '済みの取消' });
+      else await db.updateContract(id, (c) => {
+        const tomorrow = new Date(Date.parse(`${todayJst()}T${c.notifyTime || '09:00'}:00+09:00`) + 864e5);
+        return { hold: { ...c.hold, [kind]: hold === 'off' ? '' : (hold === 'hour' ? new Date(Date.now() + 3600e3) : tomorrow).toISOString() } };
+      }, { opId: newId(), kind: hold === 'off' ? '保留の取消' : '保留' });
+      toast(act === 'hold' ? (hold === 'off' ? '保留をやめました。' : '保留にしました。') : on ? '済みにしました。' : '未対応に戻しました。');
+    } catch (x) { toast(`保存できませんでした。${x.message}`); }
+    channel?.postMessage('changed');
+    await render();
+    syncNotify();
+    return;
+  }
   if (act?.startsWith('notify-')) {
     b.disabled = true;
     try {
@@ -277,10 +317,12 @@ let notifyTimer;
 async function syncNotify() {
   try {
     await notify.check();
-    if (await notify.flush()) { channel?.postMessage('changed'); if (!form && route.startsWith('#/notif')) render(); }
-    const { outbox } = await notify.snapshot();
+    const changed = await notify.reconcile(await db.listContracts());
+    const sent = await notify.flush(), moved = await notify.refresh();
+    if (changed || sent || moved) { channel?.postMessage('changed'); if (!form && /^#\/(notif|actions)/.test(route)) render(); }
+    const at = await notify.nextTry();
     clearTimeout(notifyTimer);
-    if (outbox.length) notifyTimer = setTimeout(syncNotify, Math.max(1000, Math.min(...outbox.map((o) => o.nextAt)) - Date.now()));
+    if (at !== null) notifyTimer = setTimeout(syncNotify, Math.min(2 ** 31 - 1, Math.max(1000, at - Date.now())));
   } catch { /* 通知側の不調で契約の操作を止めない */ }
 }
 addEventListener('online', () => { notify.retryNow().then(syncNotify, () => {}); });
