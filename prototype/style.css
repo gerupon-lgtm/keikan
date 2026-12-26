@@ -103,3 +103,6 @@ dialog p{margin:8px 0 18px}dialog .btns{justify-content:flex-end}
 .steps { margin: 0 0 14px; padding-left: 1.5em; }
 .steps li { margin: 6px 0; }
 details > summary { min-height: 44px; display: flex; align-items: center; font-weight: 700; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: '＋'; margin-right: 8px; color: #1d4fc4; }
+details[open] > summary::before { content: '−'; }
