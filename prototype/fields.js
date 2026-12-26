@@ -1,5 +1,5 @@
 // 数字の欄の全選択と、日付欄・時刻欄。手入力と端末の選択画面を併用する。
-import { formatDateTyping, formatDatePaste, formatTimeTyping, formatTimePaste, parseDateField, parseTimeField, isoToField } from './dates.js?v=trial-0.2.0';
+import { formatDateTyping, formatDatePaste, formatTimeTyping, formatTimePaste, parseDateField, parseTimeField, isoToField } from './dates.js?v=trial-0.2.1';
 const SELECT_DELAY = 50; // 実機で調整する待ち時間（ミリ秒）
 
 let lastPointer = matchMedia('(pointer: coarse)').matches ? 'touch' : 'mouse';

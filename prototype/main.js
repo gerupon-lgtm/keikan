@@ -1,9 +1,9 @@
-import { VERSION, STAGE } from './version.js?v=trial-0.2.0';
-import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.2.0';
-import * as db from './db.js?v=trial-0.2.0';
-import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.2.0';
-import * as notify from './notify.js?v=trial-0.2.0';
-import { notifyBody, notifiedBody } from './notify-view.js?v=trial-0.2.0';
+import { VERSION, STAGE } from './version.js?v=trial-0.2.1';
+import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.2.1';
+import * as db from './db.js?v=trial-0.2.1';
+import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.2.1';
+import * as notify from './notify.js?v=trial-0.2.1';
+import { notifyBody, notifiedBody } from './notify-view.js?v=trial-0.2.1';
 
 const $ = (s, r = document) => r.querySelector(s);
 const app = $('#app');
@@ -284,7 +284,13 @@ async function syncNotify() {
   } catch { /* 通知側の不調で契約の操作を止めない */ }
 }
 addEventListener('online', () => { notify.retryNow().then(syncNotify, () => {}); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNotify(); });
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) return;
+  syncNotify();
+  // 端末の設定で許可を変えて戻ってきたら、画面も合わせる。変わっていなければ選択中の内容を残す。
+  const shown = $('#health')?.dataset.health;
+  if (shown && !form && shown !== await notify.health().catch(() => shown) && route === '#/notify') render();
+});
 navigator.serviceWorker?.addEventListener('message', (e) => { if (typeof e.data?.open === 'string' && /^#\/notif/.test(e.data.open)) go(e.data.open); });
 channel?.addEventListener('message', () => { if (!form) render(); });
 

@@ -100,3 +100,6 @@ dialog p{margin:8px 0 18px}dialog .btns{justify-content:flex-end}
 @media (max-width:379px){.top .badge{display:none}}
 @media (max-width:420px){.two{grid-template-columns:1fr;gap:0}}
 @media (min-width:760px){.rows{display:none}table.list{display:table}footer{flex-direction:row;justify-content:space-between}#toast{bottom:32px}}
+.steps { margin: 0 0 14px; padding-left: 1.5em; }
+.steps li { margin: 6px 0; }
+details > summary { min-height: 44px; display: flex; align-items: center; font-weight: 700; cursor: pointer; }
