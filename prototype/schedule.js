@@ -1,6 +1,6 @@
 // 対応と通知の計算。画面や保存に依存しない。
 // 通知サーバー（atoqueue の apps/api/src/schedules）と同じ決まりで計算する。
-import { NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.3.0';
+import { NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.4.0';
 
 // 内閣府「国民の祝日」公表分（2026-12-26 照合）。
 export const HOLIDAYS_THROUGH = '2027-12-31';
@@ -99,4 +99,14 @@ export function actions(contracts, today) {
     if (open.length || (next && next.date <= limit)) out.push({ kind: 'pay', contract: c, date: (open[0] ?? next).date, open, next });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.contract.name.localeCompare(b.contract.name, 'ja') || (a.contract.id < b.contract.id ? -1 : 1));
+}
+
+const canonical = (v) => (Array.isArray(v) ? v.map(canonical) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])])) : v);
+export const sameDefinition = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+/** 同じ元から別々に変えた2つを合わせる。済みは月ごとに、ほかは項目ごとに、自分が変えた分だけを重ねる。 */
+export function mergeDefinition(base, mine, theirs) {
+  const out = { ...theirs }, was = new Set(base.resolved), now = new Set(mine.resolved);
+  for (const k of Object.keys(mine)) if (k !== 'resolved' && !sameDefinition([mine[k]], [base[k]])) out[k] = mine[k];
+  out.resolved = [...new Set([...theirs.resolved.filter((k) => now.has(k) || !was.has(k)), ...mine.resolved.filter((k) => !was.has(k))])].sort();
+  return out;
 }

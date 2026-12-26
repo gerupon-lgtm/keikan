@@ -117,3 +117,9 @@ legend{font-weight:700;padding:0 6px}
 .months small{color:var(--sub);font-size:14px}
 .months .btn{white-space:nowrap}
 @media (max-width:759px){.nav a{padding:8px 4px}}
+.members{list-style:none;margin:0 0 14px;padding:0}
+.members li{padding:12px 0;border-bottom:1px solid var(--line);line-height:2}
+.approve label{display:block;font-weight:700}
+input.check{width:7em;text-align:center;letter-spacing:.2em}
+.qr{display:block;width:min(240px,100%);margin:0 auto}
+.big{font-size:32px;font-weight:700;letter-spacing:.08em;text-align:center;margin:8px 0}

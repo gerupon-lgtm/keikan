@@ -1,5 +1,5 @@
 // 端末内データベース。契約と変更記録は必ず同じ処理で確定する。
-import { VERSION } from './version.js?v=trial-0.3.0';
+import { VERSION } from './version.js?v=trial-0.4.0';
 export const DB_NAME = 'keikan-trial';
 export const DB_VERSION = 1;
 let opening;
@@ -107,6 +107,15 @@ export const setCheck = (id, value) => tx(['meta'], 'readwrite', async (t) => {
   const m = t.objectStore('meta'), cur = (await req(m.get('checks'))) ?? { key: 'checks', value: {} };
   cur.value[id] = value;
   await req(m.put(cur));
+});
+/** 検証用の写しを取り込む。空の端末にだけ使う。 */
+export const importContracts = (list) => tx(['contracts', 'operations', 'meta'], 'readwrite', async (t) => {
+  const at = new Date().toISOString();
+  for (const c of list) {
+    await req(t.objectStore('contracts').add(c));
+    await req(t.objectStore('operations').add({ opId: crypto.randomUUID(), at, kind: '写し', contractId: c.id, rev: c.rev, appVersion: VERSION }));
+  }
+  await req(t.objectStore('meta').put({ key: 'ledger', fingerprint: fingerprint(await req(t.objectStore('contracts').getAll())), savedAt: at }));
 });
 /** 試験データだけを空にする。起動の記録と確認結果は残す。 */
 export const clearContracts = () => tx(['contracts', 'operations', 'meta'], 'readwrite', async (t) => {

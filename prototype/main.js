@@ -1,11 +1,12 @@
-import { VERSION, STAGE } from './version.js?v=trial-0.3.0';
-import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.3.0';
-import * as db from './db.js?v=trial-0.3.0';
-import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.3.0';
-import * as notify from './notify.js?v=trial-0.3.0';
-import { actionsBody } from './actions-view.js?v=trial-0.3.0';
-import { switchPeriods, payOn } from './schedule.js?v=trial-0.3.0';
-import { notifyBody, notifiedBody } from './notify-view.js?v=trial-0.3.0';
+import { VERSION, STAGE } from './version.js?v=trial-0.4.0';
+import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.4.0';
+import * as db from './db.js?v=trial-0.4.0';
+import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.4.0';
+import * as notify from './notify.js?v=trial-0.4.0';
+import { actionsBody } from './actions-view.js?v=trial-0.4.0';
+import { switchPeriods, payOn } from './schedule.js?v=trial-0.4.0';
+import { joinPage } from './link-view.js?v=trial-0.4.0';
+import { notifyBody, notifiedBody } from './notify-view.js?v=trial-0.4.0';
 
 const $ = (s, r = document) => r.querySelector(s);
 const app = $('#app');
@@ -22,6 +23,8 @@ let route = '#/';
 let waiting = null;       // 待機中の新しい版
 let reloading = false;
 let boot = null;
+const LIVE = /^#\/(notify|actions)$/;
+let link = null;          // 発行した連携用の番号。画面を閉じたら消える
 
 const SAMPLES = [
   { name: '【架空】事業用の保険', direction: 'pay', amount: '12000', cycle: 'year', endDate: '2027-03-31', deadline: '2027-02-16', notifyTime: '09:00', memo: '検証用のデータA' },
@@ -191,6 +194,7 @@ async function viewCheck() {
   <section class="card"><h2>確認すること</h2><p class="note">試した結果を選ぶと、この端末に残ります。</p>${CHECKS.map(([k, t]) => `<div class="check"><p>${t}</p><div class="tri" role="group" aria-label="${t}">${['できた', 'できない', 'あとで'].map((x) => `<button data-check="${k}" data-val="${x}" aria-pressed="${s.checks[k] === x}">${x}</button>`).join('')}</div></div>`).join('')}
     <div class="btns" style="margin-top:16px"><button class="btn main" data-act="copy">結果をコピー</button></div><textarea id="report" readonly hidden aria-label="結果の文章" style="margin-top:12px;min-height:220px"></textarea></section>
   <section class="card"><h2>試験の操作</h2><div class="btns"><button class="btn" data-act="sample">架空の2件を入れる</button><button class="btn" data-act="check-update">新しい版を確認</button><button class="btn danger" data-act="clear">契約をすべて消す</button></div>
+    <p class="note" style="margin:16px 0 8px">2台で試すときに、架空の契約を別の端末へ写します。Driveでの同期ができるまでの代わりで、写した後の変更は伝わりません。</p><div class="btns"><button class="btn" data-act="copy-out">契約の写しを作る</button><button class="btn" data-act="copy-in">写しを取り込む</button></div><textarea id="ledger-copy" hidden aria-label="契約の写し" style="margin-top:12px"></textarea>
     <label class="switch"><input type="checkbox" id="fail" ${failNext ? 'checked' : ''}>次の保存をわざと失敗させる</label><p class="note" style="margin:0">入力が消えず、元の内容も変わらないことを確かめるための機能です。</p></section>
   <section class="card"><h2>起動の記録</h2><ul class="log num">${s.boots.slice(-10).reverse().map((b) => `<li>${jst(b.at)}　${b.count}件　${matchText(b.match)}<br>${esc(b.version)}・${esc(b.mode)}・${b.online ? '通信あり' : '圏外'}</li>`).join('')}</ul></section>
   <section class="card"><h2>保存の記録</h2><ul class="log num">${s.operations.slice(-20).reverse().map((o) => `<li>${jst(o.at)}　${o.kind}　変更${o.rev}回目　番号 ${o.opId.slice(0, 8)}</li>`).join('') || '<li>まだありません</li>'}</ul></section>`);
@@ -213,11 +217,13 @@ async function render() {
   route = location.hash || '#/';
   try {
     const m = route.match(/^#\/edit\/([\w-]+)$/), seen = route.match(/^#\/notified\/([\w-]+)$/);
-    const view = async () => { const [contracts, n, health] = await Promise.all([db.listContracts(), notify.snapshot().catch(() => ({ schedules: [] })), notify.health().catch(() => 'off')]); return { contracts, esc, jst, short, schedules: n.schedules, health }; };
+    const view = async () => { const [contracts, n] = await Promise.all([db.listContracts(), notify.snapshot().catch(() => ({ schedules: [], member: null }))]); return { contracts, esc, jst, short, schedules: n.schedules, member: n.member, link }; };
+    const joining = route.match(/^#\/link\/(\d{8})$/);
     if (route === '#/new') await viewForm();
     else if (m) await viewForm(m[1]);
     else if (route === '#/check') await viewCheck();
-    else if (route === '#/notify') shell('notify', await notifyBody(await view()));
+    else if (route === '#/notify') { shell('notify', await notifyBody(await view())); app.querySelectorAll('#code,.check').forEach((x) => attachSelectAll(x)); }
+    else if (joining) { shell('notify', joinPage(joining[1])); attachSelectAll($('#code')); }
     else if (route === '#/actions') { const ctx = await view(); shell('actions', actionsBody(ctx.contracts, ctx)); }
     else if (seen) shell('actions', await notifiedBody(seen[1], await view()));
     else await viewList();
@@ -244,7 +250,8 @@ addEventListener('hashchange', async () => {
     return;
   }
   form?.stop(); form = null;
-  render();
+  await render();
+  if (LIVE.test(route)) syncNotify();
 });
 addEventListener('beforeunload', (e) => { if (!reloading && form?.dirty()) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -262,6 +269,48 @@ document.addEventListener('click', async (e) => {
   if (act === 'reload') location.reload();
   if (act === 'sample') { b.disabled = true; try { await addSamples(); go('#/'); } catch (x) { b.disabled = false; toast(`入れられませんでした。${x.message}`); } }
   if (act === 'clear' && await ask('契約をすべて消しますか？', 'この端末の試作に入れた契約と保存の記録を消します。元に戻せません。', 'すべて消す', '戻る', true)) { await db.clearContracts(); await notify.cancel((x) => x.contractId).catch(() => {}); syncNotify(); channel?.postMessage('changed'); toast('契約を消しました。'); render(); }
+  if (act?.startsWith('link-')) {
+    const id = b.dataset.id, value = act === 'link-join' ? b.closest('#link').querySelector('#code').value : act === 'link-approve' ? $(`#check-${id}`).value : '';
+    b.disabled = true;
+    try {
+      if (act === 'link-issue') { await notify.refreshMembers(true); link = { ...await notify.issueCode(), count: (await notify.snapshot()).members.length }; }
+      if (act === 'link-request') await notify.requestManagement();
+      if (act === 'link-approve') { await notify.setRole(id, 'manager', value.trim()); toast('通知の管理を承認しました。'); }
+      if (act === 'link-revoke' && await ask('受信だけに戻しますか？', 'その端末から通知を止めたり変えたりできなくなります。', '戻す')) await notify.setRole(id, 'receiver');
+      if (act === 'link-remove' && await ask('この端末を外しますか？', 'その端末には通知が届かなくなります。その端末の契約は消えません。', '外す', '戻る', true)) await notify.removeMember(id);
+      if (act === 'link-leave' && await ask('この端末を連携から外しますか？', 'この端末には通知が届かなくなります。契約は残ります。', '外す', '戻る', true)) { await notify.leave(); link = null; toast('連携から外しました。'); }
+      if (act === 'link-join') {
+        const own = (await notify.snapshot()).schedules.length;
+        if (own && !(await ask('連携に加わりますか？', 'この端末の契約の通知は、管理が承認されるまで止まります。', '加わる'))) { b.disabled = false; return; }
+        await notify.join(value); link = null; toast('連携しました。');
+        await notify.refreshMembers(true);
+        if (route !== '#/notify') { channel?.postMessage('changed'); syncNotify(); go('#/notify'); return; }
+      }
+    } catch (x) { toast(x.message); if (act === 'link-join') { b.disabled = false; return; } }
+    channel?.postMessage('changed');
+    await render();
+    syncNotify();
+    return;
+  }
+  if (act === 'copy-out') {
+    const t = $('#ledger-copy');
+    try {
+      t.value = JSON.stringify({ v: 1, contracts: await db.listContracts(), schedules: await notify.exportSchedules() }); t.hidden = false;
+      await navigator.clipboard.writeText(t.value).then(() => toast('写しをコピーしました。'), () => { t.select(); toast('下の文章を選んでコピーしてください。'); });
+    } catch (x) { toast(x.message); }
+  }
+  if (act === 'copy-in') {
+    const t = $('#ledger-copy');
+    if (t.hidden) { t.hidden = false; t.value = ''; t.focus(); toast('写しを貼り付けて、もう一度押してください。'); return; }
+    try {
+      const x = JSON.parse(t.value);
+      if (x?.v !== 1 || !Array.isArray(x.contracts) || !Array.isArray(x.schedules)) throw new Error('写しの形が違います。');
+      if ((await db.listContracts()).length) throw new Error('この端末に契約があります。先に「契約をすべて消す」を押してください。');
+      await notify.importSchedules(x.schedules, x.contracts);
+      await db.importContracts(x.contracts);
+      channel?.postMessage('changed'); toast(`${x.contracts.length}件を写しました。`); go('#/'); syncNotify();
+    } catch (e_) { toast(e_ instanceof SyntaxError ? '写しを読み取れません。全体を貼り付けてください。' : e_.message); }
+  }
   if (act === 'done' || act === 'hold') {
     b.disabled = true;
     const { id, kind, key, on, hold } = b.dataset;
@@ -287,7 +336,7 @@ document.addEventListener('click', async (e) => {
     b.disabled = true;
     try {
       if (act === 'notify-on') { await notify.enable(); toast('通知を設定しました。'); }
-      if (act === 'notify-off' && await ask('通知を止めますか？', 'この端末の予約も取り消します。契約はそのまま残ります。', '止める')) { await notify.disable(); toast('通知を止めました。'); }
+      if (act === 'notify-off' && await ask('通知を止めますか？', 'この端末には届かなくなります。契約と、ほかの端末の通知はそのまま残ります。', '止める')) { await notify.disable(); toast('通知を止めました。'); }
       if (act === 'notify-reserve') await notify.reserve({ contractId: $('#target').value || null, scheduledAt: new Date(Date.now() + Number($('#delay').value) * 60_000).toISOString() });
       if (act === 'notify-cancel') await notify.cancel((x) => x.id === b.dataset.id);
       if (act === 'notify-retry') await notify.retryNow();
@@ -312,14 +361,19 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'show-name') notify.setShowName(e.target.checked).catch(() => toast('設定を保存できませんでした。'));
 });
 
+/** 番号の入力中に描き直して、入力を消さない。 */
+const typing = () => { const x = document.activeElement; return x?.matches?.('#code,.check') && x.value !== ''; };
+// 承認や追加は2台で同時に見るため、通知と対応の画面を開いている間だけ確かめ直す。
+setInterval(() => { if (!document.hidden && LIVE.test(route) && !typing()) syncNotify(); }, 10_000);
 /** 送信待ちを送り、残りがあれば次の時刻にもう一度試す。契約の画面は待たせない。 */
 let notifyTimer;
 async function syncNotify() {
   try {
     await notify.check();
     const changed = await notify.reconcile(await db.listContracts());
-    const sent = await notify.flush(), moved = await notify.refresh();
-    if (changed || sent || moved) { channel?.postMessage('changed'); if (!form && /^#\/(notif|actions)/.test(route)) render(); }
+    const sent = await notify.flush(), moved = await notify.refresh(), listed = await notify.refreshMembers();
+    if (listed) { await notify.reconcile(await db.listContracts()); await notify.flush(); }
+    if (changed || sent || moved || listed) { channel?.postMessage('changed'); if (!form && /^#\/(notif|actions)/.test(route) && !typing()) render(); }
     const at = await notify.nextTry();
     clearTimeout(notifyTimer);
     if (at !== null) notifyTimer = setTimeout(syncNotify, Math.min(2 ** 31 - 1, Math.max(1000, at - Date.now())));

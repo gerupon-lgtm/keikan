@@ -85,3 +85,18 @@ test('Q110・Q111 対応は12か月先までと、期限を過ぎたもの', () 
   assert.deepEqual(kinds(pay({ deadline: '2027-02-16' })), ['pay', 'deadline']);
   assert.deepEqual(kinds(pay({ deadline: '2027-02-16', done: { deadline: '2027-02-16' }, payPeriods: [] })), []);
 });
+test('X03 2台の別々の変更を、両方残して合わせる', () => {
+  const base = s.definition(pay({ done: { pay: ['2026-12'] } }), 'pay');
+  const m = (mine, theirs) => s.mergeDefinition(base, { ...base, ...mine }, { ...base, ...theirs });
+  assert.deepEqual(m({ resolved: ['2026-12', '2027-01'] }, { resolved: ['2026-12', '2027-02'] }).resolved, ['2026-12', '2027-01', '2027-02']);
+  assert.deepEqual(m({ resolved: [] }, { resolved: ['2026-12', '2027-02'] }).resolved, ['2027-02']);
+  const both = m({ time: '10:00' }, { repeatDays: 5 });
+  assert.deepEqual([both.time, both.repeatDays], ['10:00', 5]);
+  assert.equal(m({ time: '10:00' }, { time: '11:00' }).time, '10:00');
+  assert.deepEqual(m({}, { rule: { ...base.rule, day: 11 } }).rule.day, 11);
+});
+test('並び順だけの違いは、同じ規則とみなす', () => {
+  const d = s.definition(pay(), 'pay'), shuffled = Object.fromEntries(Object.entries({ ...d, rule: Object.fromEntries(Object.entries(d.rule).reverse()) }).reverse());
+  assert.equal(s.sameDefinition(d, shuffled), true);
+  assert.equal(s.sameDefinition(d, { ...shuffled, time: '10:00' }), false);
+});
