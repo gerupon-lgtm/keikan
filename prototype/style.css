@@ -123,3 +123,6 @@ legend{font-weight:700;padding:0 6px}
 input.check{width:7em;text-align:center;letter-spacing:.2em}
 .qr{display:block;width:min(240px,100%);margin:0 auto}
 .big{font-size:32px;font-weight:700;letter-spacing:.08em;text-align:center;margin:8px 0}
+.code{font-size:20px;font-weight:700;letter-spacing:.06em;text-align:center;line-height:1.8;margin:12px 0;text-wrap:balance;user-select:all}
+.code span{display:inline-block}
+.warn{background:var(--ambersoft);color:#5c3a00;font-size:14px;padding:10px 12px;border-radius:8px}

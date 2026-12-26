@@ -1,8 +1,9 @@
 // 通知の登録・予約・取消。契約の保存場所とは分け、通知側が失敗しても契約に影響させない。
 // サーバーへ渡すのは、端末の配信先・無作為な番号・日時だけ。
-import { KINDS, definition, openFrom, mergeDefinition, sameDefinition } from './schedule.js?v=trial-0.4.0';
-import { toHalf } from './dates.js?v=trial-0.4.0';
-import { API_ORIGIN, APP_ID, NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.4.0';
+import { KINDS, definition, openFrom, mergeDefinition, sameDefinition } from './schedule.js?v=trial-0.5.0';
+import { newRecoveryCode, parseRecovery } from './recovery.js?v=trial-0.5.0';
+import { toHalf } from './dates.js?v=trial-0.5.0';
+import { API_ORIGIN, APP_ID, NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.5.0';
 const NAME = 'keikan-trial-notify';
 const now = () => new Date().toISOString();
 let opening;
@@ -59,7 +60,8 @@ const bytes = (b64) => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g,
 
 export const snapshot = () => tx(async (s) => {
   const [schedules, member, members, device, showName, reminders, outbox, log] = await Promise.all([listSchedules(s), req(s.state.get('member')), req(s.state.get('members')), req(s.state.get('device')), req(s.state.get('showName')), req(s.reminders.getAll()), req(s.outbox.getAll()), req(s.log.getAll())]);
-  return { schedules, member: member?.value ?? null, members: members?.value ?? [], device: device?.value ?? null, showName: showName?.value === true, reminders: reminders.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)), outbox, log };
+  const [recovery, recoveryAt, recovering, hold, dropped] = await Promise.all(['recovery', 'recoveryAt', 'recovering', 'hold', 'dropped'].map(async (k) => (await req(s.state.get(k)))?.value ?? null));
+  return { recovery, recoveryAt, recovering: !!recovering, hold: hold === true, dropped: dropped === true, schedules, member: member?.value ?? null, members: members?.value ?? [], device: device?.value ?? null, showName: showName?.value === true, reminders: reminders.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)), outbox, log };
 }, 'readonly');
 /** 契約と種類ごとに1つ。サーバーに預けた規則の控えと、反映の状態。 */
 const keyOf = (x) => `schedule:${x.contractId}:${x.kind}`;
@@ -130,6 +132,8 @@ async function retire(s, device) {
   for (const r of await req(s.reminders.getAll())) if (isLive(r)) await req(s.reminders.put({ ...r, status: 'cancelled', cancelledAt: now() }));
   await req(s.outbox.add({ kind: 'disable', opId: crypto.randomUUID(), cred: { deviceId: device.deviceId, deviceSecret: device.deviceSecret }, tries: 0, nextAt: 0 }));
 }
+/** 今の連携だけに関わる控え。別の連携に移ったら引き継がない。 */
+const PER_GROUP = ['check', 'recovery', 'recoveryAt', 'hold'];
 const proof = (d) => ({ deviceId: d.deviceId, deviceSecret: d.deviceSecret });
 const saveMember = (s, m) => req(s.state.put({ key: 'member', value: { memberId: m.memberId, memberSecret: m.memberSecret, role: m.role } }));
 /** この端末の受信を、連携の中の自分に結び付ける。最初の端末なら連携を新しく作る。失敗しても次に開いたときに続ける。 */
@@ -140,23 +144,24 @@ async function bind() {
   if (member) await asMember(member, 'PUT', `/members/${member.memberId}/receiving`, { device: proof(device) });
   await tx(async (s) => {
     if ((await req(s.state.get('device')))?.value.deviceId !== device.deviceId) return;
-    if (made) await saveMember(s, made);
+    if (made) { await saveMember(s, made); await req(s.state.delete('dropped')); }
     await req(s.state.delete('bind'));
   });
 }
 /** 連携の資格で送る。外されていたら、この端末の設定を片付ける。 */
 async function asMember(member, method, path, body) {
   try { return await call(method, path, { secret: member.memberSecret, ...(body ? { body } : {}) }); } catch (e) {
-    if (e.code === 'MEMBER_UNAUTHORIZED') await dropMember(member, '連携から外されていました');
-    if (e.code === 'MANAGER_REQUIRED') await tx(async (s) => { const m = (await req(s.state.get('member')))?.value; if (m?.memberId === member.memberId) await req(s.state.put({ key: 'member', value: { ...m, role: 'receiver' } })); });
+    if (e.code === 'MEMBER_UNAUTHORIZED') await dropMember(member, '連携から外されていました', true);
+    if (e.code === 'MANAGER_REQUIRED') await tx(async (s) => { const m = (await req(s.state.get('member')))?.value; if (m?.memberId === member.memberId) await req(s.state.put({ key: 'member', value: { ...m, role: 'receiver' } })); await req(s.state.delete('recovery')); });
     throw e;
   }
 }
-async function dropMember(member, kind) {
+async function dropMember(member, kind, dropped = false) {
   const device = await tx(async (s) => {
     if ((await req(s.state.get('member')))?.value.memberId !== member.memberId) return null;
     for (const x of await listSchedules(s)) await req(s.state.delete(keyOf(x)));
-    for (const k of ['member', 'members', 'bind', 'check']) await req(s.state.delete(k));
+    for (const k of ['member', 'members', 'bind', ...PER_GROUP]) await req(s.state.delete(k));
+    if (dropped) await req(s.state.put({ key: 'dropped', value: true }));
     const d = (await req(s.state.get('device')))?.value;
     if (d) { await retire(s, d); await req(s.state.delete('device')); }
     await note(s, kind);
@@ -166,15 +171,18 @@ async function dropMember(member, kind) {
 }
 const requireMember = async () => { const { member } = await snapshot(); if (!member) throw new NotifyError('先に通知を設定するか、別の端末と連携してください。'); return member; };
 export const parseCode = (text) => { const n = toHalf(text).replace(/[\s-]/g, ''); return /^\d{8}$/.test(n) ? n : null; };
+/** 今の連携を抜けると、管理する端末がなくなる場合は止める。 */
+async function mayMove(old) {
+  if (old?.role !== 'manager') return;
+  const list = await refreshMembers(true).then(() => snapshot()).then((x) => x.members);
+  if (list.length > 1 && list.filter((m) => m.role === 'manager').length === 1) throw new NotifyError('この端末は、今の連携でただ1台の管理端末です。先に別の端末の管理を承認してください。');
+}
 /** 別の端末の連携に加わる。加わった直後は受信だけ。 */
 export async function join(text) {
   const code = parseCode(text);
   if (!code) throw new NotifyError('番号は8桁の数字で入力してください。');
   const { member: old, device } = await snapshot();
-  if (old?.role === 'manager') {
-    const list = await refreshMembers(true).then(() => snapshot()).then((x) => x.members);
-    if (list.length > 1 && list.filter((m) => m.role === 'manager').length === 1) throw new NotifyError('この端末は、今の連携でただ1台の管理端末です。先に別の端末の管理を承認してください。');
-  }
+  await mayMove(old);
   let made;
   try { made = await call('POST', '/members/accept', { body: { code, ...(device ? { device: proof(device) } : {}) } }); } catch (e) {
     if (e.code === 'LINK_CODE_INVALID') throw new NotifyError('番号が違うか、使用済み、または期限切れです。元の端末で新しい番号を出してください。', e);
@@ -182,7 +190,7 @@ export async function join(text) {
   }
   await tx(async (s) => {
     for (const x of await listSchedules(s)) await req(s.state.delete(keyOf(x)));
-    for (const k of ['members', 'check']) await req(s.state.delete(k));
+    for (const k of ['members', 'dropped', ...PER_GROUP]) await req(s.state.delete(k));
     if (old) await req(s.outbox.add({ kind: 'leave', opId: crypto.randomUUID(), member: old, tries: 0, nextAt: 0 }));
     await saveMember(s, made);
     await note(s, '別の端末と連携');
@@ -211,25 +219,97 @@ export async function setRole(target, role, checkNumber) {
   } finally { await refreshMembers(true); }
 }
 export async function removeMember(target) { const m = await requireMember(); try { await asMember(m, 'DELETE', `/members/${target}?by=${m.memberId}`); } finally { await refreshMembers(true); } }
+const secret43 = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const badRecovery = (e) => (e.code === 'RECOVERY_CODE_INVALID' ? new NotifyError('コードが違うか、作り直しや復旧で無効になったコードです。最後に控えたコードを確かめてください。', e) : e);
+/** 復旧用コードを作る（作り直す）。サーバーに登録できてから見せる。応答が失われたら、次も同じコードを送る。 */
+export async function makeRecovery() {
+  const m = await requireMember();
+  const code = await tx(async (s) => {
+    const cur = (await req(s.state.get('recovery')))?.value, code = cur && !cur.at ? cur.code : newRecoveryCode();
+    await req(s.state.put({ key: 'recovery', value: { code, at: null } }));
+    return code;
+  });
+  const { recoveryCodeAt: at } = await asMember(m, 'PUT', `/members/${m.memberId}/recovery-code`, { code });
+  await tx(async (s) => {
+    if ((await req(s.state.get('recovery')))?.value.code !== code) return;
+    await req(s.state.put({ key: 'recovery', value: { code, at } }));
+    await req(s.state.put({ key: 'recoveryAt', value: at }));
+    await note(s, '復旧用コードを作成');
+  });
+}
+/** 控えた後は、端末にも残さない。 */
+export const forgetRecovery = () => tx((s) => req(s.state.delete('recovery')));
+const pendingRecovery = () => tx(async (s) => (await req(s.state.get('recovering')))?.value ?? null, 'readonly');
+/** 復旧で止まるものの数。何も変えない。途中まで進んだ復旧の続きなら null。 */
+export async function previewRecovery(text) {
+  const code = parseRecovery(text);
+  if (!code) throw new NotifyError('復旧用コードは20文字の英数字です。4文字ずつ区切って確かめてください。');
+  if ((await pendingRecovery())?.code === code) return null;
+  try { return await call('POST', '/members/recover/preview', { body: { code } }); } catch (e) { throw badRecovery(e); }
+}
+/**
+ * 新しい資格と次のコードを、送る前に端末へ保存する。サーバーで成立したのに応答が届かなくても、
+ * 同じ内容を送り直せば続きから終えられる。text を省くと、途中の復旧を続ける。
+ */
+export async function recover(text) {
+  const { member: old, device } = await snapshot(), code = text === undefined ? null : parseRecovery(text);
+  let r = await pendingRecovery();
+  if (!r || (code && r.code !== code)) {
+    if (!code) throw new NotifyError('復旧用コードを入力してください。');
+    r = { code, memberId: crypto.randomUUID(), memberSecret: secret43(), newCode: newRecoveryCode() };
+    await tx((s) => req(s.state.put({ key: 'recovering', value: r })));
+  }
+  let made;
+  try { made = await call('POST', '/members/recover', { body: { ...r, ...(device ? { device: proof(device) } : {}) } }); } catch (e) {
+    if (e.code === 'RECOVERY_CODE_INVALID') await tx((s) => req(s.state.delete('recovering')));
+    throw badRecovery(e);
+  }
+  await tx(async (s) => {
+    for (const x of await listSchedules(s)) await req(s.state.delete(keyOf(x)));
+    for (const k of ['members', 'dropped', 'recovering', ...PER_GROUP]) await req(s.state.delete(k));
+    if (old && old.memberId !== r.memberId) await req(s.outbox.add({ kind: 'leave', opId: crypto.randomUUID(), member: old, tries: 0, nextAt: 0 }));
+    await saveMember(s, { ...r, role: made.role });
+    await req(s.state.put({ key: 'recovery', value: { code: r.newCode, at: made.recoveryCodeAt } }));
+    await req(s.state.put({ key: 'recoveryAt', value: made.recoveryCodeAt }));
+    // 台帳が古いかもしれないので、本人が確かめるまで規則を送らない。
+    await req(s.state.put({ key: 'hold', value: true }));
+    await note(s, '通知の管理を復旧');
+  });
+}
+/** 契約を確かめた後に、新しい番号で登録し直す。古い番号は使い回さない。 */
+export const resume = () => tx(async (s) => {
+  for (const x of await listSchedules(s)) await putSchedule(s, renew(x));
+  await req(s.state.delete('hold'));
+  await note(s, '契約を確かめて通知を再開');
+});
+const renew = (x) => ({ ...x, id: crypto.randomUUID(), revision: 1, sent: 0, base: null, nextAt: null, checkedAt: 0, tries: 0, retryAt: 0, error: '' });
 let listedAt = 0;
 /** 端末の一覧と自分の役割を確かめる。変わっていたら true。 */
 export async function refreshMembers(force = false) {
   const { member, members } = await snapshot();
   if (!member || (!force && Date.now() - listedAt < 2_000)) return false;
   listedAt = Date.now();
-  let list;
-  try { list = (await asMember(member, 'GET', `/members/${member.memberId}`)).members; } catch (e) { return e.code === 'MEMBER_UNAUTHORIZED'; }
+  let list, recoveryCodeAt;
+  try { ({ members: list, recoveryCodeAt } = await asMember(member, 'GET', `/members/${member.memberId}`)); } catch (e) { return e.code === 'MEMBER_UNAUTHORIZED'; }
   const me = list.find((m) => m.memberId === member.memberId), role = me?.role ?? member.role;
+  // ほかの端末で作り直されたら、無効になったコードを見せ続けない。
+  const renewed = await tx(async (s) => {
+    const at = (await req(s.state.get('recoveryAt')))?.value ?? null, shown = (await req(s.state.get('recovery')))?.value;
+    if (at === (recoveryCodeAt ?? null) || (await req(s.state.get('member')))?.value.memberId !== member.memberId) return false;
+    await req(s.state.put({ key: 'recoveryAt', value: recoveryCodeAt ?? null }));
+    if (shown?.at && shown.at !== recoveryCodeAt) await req(s.state.delete('recovery'));
+    return true;
+  });
   // 番号が違って申請が取り消されたら、古い番号を見せ続けない。
   if (me && !me.requested && await getCheckNumber()) { await tx((s) => req(s.state.delete('check'))); if (role === member.role) { await tx((s) => req(s.state.put({ key: 'members', value: list }))); return true; } }
-  if (role === member.role && JSON.stringify(list) === JSON.stringify(members)) return false;
+  if (role === member.role && JSON.stringify(list) === JSON.stringify(members)) return renewed;
   await tx(async (s) => {
     const cur = (await req(s.state.get('member')))?.value;
     if (cur?.memberId !== member.memberId) return;
     await req(s.state.put({ key: 'members', value: list }));
     if (role === cur.role) return;
     await req(s.state.put({ key: 'member', value: { ...cur, role } }));
-    await req(s.state.delete('check'));
+    for (const k of role === 'manager' ? ['check'] : ['check', 'recovery']) await req(s.state.delete(k));
     if (role === 'manager') for (const x of await listSchedules(s)) if (isPending(x)) await putSchedule(s, { ...x, retryAt: 0 });
     await note(s, role === 'manager' ? '通知の管理が承認された' : '通知の管理が解除された');
   });
@@ -320,7 +400,7 @@ async function settle(o, error) {
     }
     await req(s.outbox.delete(o.n));
     // 取り消す相手がサーバーにもう無いのは、取消できたのと同じ。
-    const gone = error?.status === 404 && (error.code === 'REMINDER_NOT_FOUND' || error.code === 'DEVICE_NOT_FOUND') && (o.kind === 'cancel' || o.kind === 'disable') || (o.kind === 'leave' && error?.code === 'MEMBER_UNAUTHORIZED');
+    const gone = error?.status === 404 && (error.code === 'REMINDER_NOT_FOUND' || error.code === 'DEVICE_NOT_FOUND') && (o.kind === 'cancel' || o.kind === 'disable') || (o.kind === 'leave' && error?.code === 'MEMBER_UNAUTHORIZED') || (o.kind === 'disable' && error?.code === 'DEVICE_UNAUTHORIZED');
     if (!error || gone) {
       if (o.kind === 'reserve' && r?.status === 'waiting') await req(s.reminders.put({ ...r, status: 'reserved', reservedAt: now() }));
       if (o.kind === 'subscription' && device?.deviceId === o.cred.deviceId) await req(s.state.put({ key: 'device', value: { ...device, endpoint: o.body.subscription.endpoint } }));
@@ -356,7 +436,7 @@ async function sendSchedule(x, member) {
       await note(s, '別の端末の変更と合わせた', x.id);
     }
     // サーバー側で見つからない番号は使い回さない。
-    else if (error.code === 'SCHEDULE_NOT_FOUND') await putSchedule(s, { ...cur, id: crypto.randomUUID(), revision: 1, sent: 0, base: null });
+    else if (error.code === 'SCHEDULE_NOT_FOUND') await putSchedule(s, renew(cur));
     else {
       const tries = cur.tries + 1, wait = error.retryAfter ? error.retryAfter * 1000 : Math.min(300_000, 5000 * 2 ** (tries - 1));
       await putSchedule(s, { ...cur, tries, error: error.message, retryAt: error.retryable ? Date.now() + wait : error.code === 'APP_NOT_FOUND' ? Date.now() + 3600e3 : NEVER });
@@ -366,17 +446,20 @@ async function sendSchedule(x, member) {
 const readSchedule = (x, member) => asMember(member, 'GET', `/schedules/${x.id}?memberId=${member.memberId}`);
 /** 予定を過ぎた分だけ、次の予定を聞き直す。見られなくても通知には影響しない。 */
 export async function refresh() {
-  const { schedules, member } = await snapshot();
+  const { schedules, member, hold } = await snapshot();
   let changed = false;
-  if (member?.role !== 'manager') return changed;
+  if (member?.role !== 'manager' || hold) return changed;
   for (const x of schedules) {
     const passed = !x.nextAt ? !x.checkedAt : Date.parse(x.nextAt) <= Date.now() + 300_000;
     if (isPending(x) || !passed || Date.now() - (x.checkedAt ?? 0) < 300_000) continue;
-    const answer = await readSchedule(x, member).catch(() => null);
-    if (!answer) return changed;
+    let lost = false;
+    const answer = await readSchedule(x, member).catch((e) => { lost = e.code === 'SCHEDULE_NOT_FOUND'; return null; });
+    if (!answer && !lost) return changed;
     await tx(async (s) => {
       const cur = (await listSchedules(s)).find((y) => y.id === x.id);
-      if (cur && !isPending(cur)) await putSchedule(s, { ...cur, nextAt: answer.nextAt, checkedAt: Date.now(), ...(answer.revision > cur.sent ? { revision: answer.revision, sent: answer.revision, def: answer.definition, base: answer.definition } : {}) });
+      // 復旧などでサーバーから消えていたら、「反映済み」のままにせず登録し直す。
+      if (lost) { if (cur) await putSchedule(s, renew(cur)); }
+      else if (cur && !isPending(cur)) await putSchedule(s, { ...cur, nextAt: answer.nextAt, checkedAt: Date.now(), ...(answer.revision > cur.sent ? { revision: answer.revision, sent: answer.revision, def: answer.definition, base: answer.definition } : {}) });
     });
     changed = true;
   }
@@ -389,10 +472,10 @@ export function flush() {
     const work = async () => {
       let changed = false;
       for (;;) {
-        const { outbox, schedules, member } = await snapshot(), o = outbox.find((x) => x.nextAt <= Date.now());
+        const { outbox, schedules, member, hold } = await snapshot(), o = outbox.find((x) => x.nextAt <= Date.now());
         if (!o) {
-          // 承認されるまでは送らず、端末に残しておく。
-          const x = member?.role === 'manager' && schedules.find((y) => isPending(y) && y.retryAt <= Date.now());
+          // 承認されるまでと、復旧後に契約を確かめるまでは送らず、端末に残しておく。
+          const x = member?.role === 'manager' && !hold && schedules.find((y) => isPending(y) && y.retryAt <= Date.now());
           if (!x) return changed;
           await sendSchedule(x, member);
           changed = true;
@@ -410,8 +493,8 @@ export function flush() {
 }
 /** 次に送る時刻。送信待ちがなければ null。 */
 export async function nextTry() {
-  const { outbox, schedules, member } = await snapshot();
-  const at = Math.min(...outbox.map((o) => o.nextAt), ...(member?.role === 'manager' ? schedules : []).filter(isPending).map((x) => x.retryAt));
+  const { outbox, schedules, member, hold } = await snapshot();
+  const at = Math.min(...outbox.map((o) => o.nextAt), ...(member?.role === 'manager' && !hold ? schedules : []).filter(isPending).map((x) => x.retryAt));
   return at < NEVER ? at : null;
 }
 export const retryNow = () => tx(async (s) => { for (const x of await listSchedules(s)) if (isPending(x)) await putSchedule(s, { ...x, retryAt: 0 }); for (const o of await req(s.outbox.getAll())) await req(s.outbox.put({ ...o, nextAt: 0 })); });

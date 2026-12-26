@@ -1,12 +1,12 @@
-import { VERSION, STAGE } from './version.js?v=trial-0.4.0';
-import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.4.0';
-import * as db from './db.js?v=trial-0.4.0';
-import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.4.0';
-import * as notify from './notify.js?v=trial-0.4.0';
-import { actionsBody } from './actions-view.js?v=trial-0.4.0';
-import { switchPeriods, payOn } from './schedule.js?v=trial-0.4.0';
-import { joinPage } from './link-view.js?v=trial-0.4.0';
-import { notifyBody, notifiedBody } from './notify-view.js?v=trial-0.4.0';
+import { VERSION, STAGE } from './version.js?v=trial-0.5.0';
+import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.5.0';
+import * as db from './db.js?v=trial-0.5.0';
+import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.5.0';
+import * as notify from './notify.js?v=trial-0.5.0';
+import { actionsBody } from './actions-view.js?v=trial-0.5.0';
+import { switchPeriods, payOn } from './schedule.js?v=trial-0.5.0';
+import { joinPage } from './link-view.js?v=trial-0.5.0';
+import { notifyBody, notifiedBody } from './notify-view.js?v=trial-0.5.0';
 
 const $ = (s, r = document) => r.querySelector(s);
 const app = $('#app');
@@ -217,12 +217,12 @@ async function render() {
   route = location.hash || '#/';
   try {
     const m = route.match(/^#\/edit\/([\w-]+)$/), seen = route.match(/^#\/notified\/([\w-]+)$/);
-    const view = async () => { const [contracts, n] = await Promise.all([db.listContracts(), notify.snapshot().catch(() => ({ schedules: [], member: null }))]); return { contracts, esc, jst, short, schedules: n.schedules, member: n.member, link }; };
+    const view = async () => { const [contracts, n] = await Promise.all([db.listContracts(), notify.snapshot().catch(() => ({ schedules: [], member: null }))]); return { contracts, esc, jst, short, schedules: n.schedules, member: n.member, held: n.hold, link }; };
     const joining = route.match(/^#\/link\/(\d{8})$/);
     if (route === '#/new') await viewForm();
     else if (m) await viewForm(m[1]);
     else if (route === '#/check') await viewCheck();
-    else if (route === '#/notify') { shell('notify', await notifyBody(await view())); app.querySelectorAll('#code,.check').forEach((x) => attachSelectAll(x)); }
+    else if (route === '#/notify') { shell('notify', await notifyBody(await view())); app.querySelectorAll('#code,.check,#recovery').forEach((x) => attachSelectAll(x)); }
     else if (joining) { shell('notify', joinPage(joining[1])); attachSelectAll($('#code')); }
     else if (route === '#/actions') { const ctx = await view(); shell('actions', actionsBody(ctx.contracts, ctx)); }
     else if (seen) shell('actions', await notifiedBody(seen[1], await view()));
@@ -287,6 +287,25 @@ document.addEventListener('click', async (e) => {
         if (route !== '#/notify') { channel?.postMessage('changed'); syncNotify(); go('#/notify'); return; }
       }
     } catch (x) { toast(x.message); if (act === 'link-join') { b.disabled = false; return; } }
+    channel?.postMessage('changed');
+    await render();
+    syncNotify();
+    return;
+  }
+  if (act?.startsWith('recover-')) {
+    const again = !!b.dataset.again;
+    b.disabled = true;
+    try {
+      if (act === 'recover-make' && (!again || await ask('復旧用コードを作り直しますか？', '前に控えたコードは使えなくなります。', '作り直す'))) await notify.makeRecovery();
+      if (act === 'recover-copy') { await navigator.clipboard.writeText($('#recovery-code').textContent).then(() => toast('コピーしました。別の場所に貼って保管してください。'), () => toast('コピーできませんでした。書き写してください。')); b.disabled = false; return; }
+      if (act === 'recover-kept' && await ask('もう表示できなくなります', '復旧用コードを、この端末とは別の場所に控えましたか？', '控えました')) await notify.forgetRecovery();
+      if (act === 'recover-resume') { await notify.resume(); toast('通知を再開しました。'); }
+      if (act === 'recover-go') {
+        const text = again ? undefined : $('#recovery').value, p = again ? null : await notify.previewRecovery(text);
+        if (p && !(await ask('通知の管理を引き継ぎますか？', `前の端末${p.members}台の連携を外し、預けてある通知${p.schedules}件を止めます。元に戻せません。前の端末に残っている契約は消えません。`, '引き継ぐ', '戻る', true))) { b.disabled = false; return; }
+        await notify.recover(text); link = null; toast('通知の管理を引き継ぎました。');
+      }
+    } catch (x) { toast(x.message); if (act === 'recover-go' && !(await notify.snapshot()).recovering) { b.disabled = false; return; } }
     channel?.postMessage('changed');
     await render();
     syncNotify();
@@ -362,7 +381,7 @@ document.addEventListener('change', (e) => {
 });
 
 /** 番号の入力中に描き直して、入力を消さない。 */
-const typing = () => { const x = document.activeElement; return x?.matches?.('#code,.check') && x.value !== ''; };
+const typing = () => { const x = document.activeElement; return x?.matches?.('#code,.check,#recovery') && x.value !== ''; };
 // 承認や追加は2台で同時に見るため、通知と対応の画面を開いている間だけ確かめ直す。
 setInterval(() => { if (!document.hidden && LIVE.test(route) && !typing()) syncNotify(); }, 10_000);
 /** 送信待ちを送り、残りがあれば次の時刻にもう一度試す。契約の画面は待たせない。 */
