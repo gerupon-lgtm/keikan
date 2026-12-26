@@ -106,3 +106,14 @@ details > summary { min-height: 44px; display: flex; align-items: center; font-w
 summary::-webkit-details-marker { display: none; }
 summary::before { content: '＋'; margin-right: 8px; color: #1d4fc4; }
 details[open] > summary::before { content: '−'; }
+fieldset{border:1px solid var(--line);border-radius:12px;padding:8px 14px 14px;margin:0 0 18px;background:#fff;min-width:0}
+legend{font-weight:700;padding:0 6px}
+.sec{margin:18px 0 10px}
+.btn.small{padding:6px 14px;font-size:15px}
+.acthead{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.link{border:0;background:none;padding:8px 0;min-height:44px;font-weight:700;text-align:left;color:var(--blue);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
+.months{list-style:none;margin:0;padding:0}
+.months li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}
+.months small{color:var(--sub);font-size:14px}
+.months .btn{white-space:nowrap}
+@media (max-width:759px){.nav a{padding:8px 4px}}

@@ -29,3 +29,12 @@ test('タップ先は決めた画面だけ', () => {
   assert.equal(P.target({ reminderId: id }), `#/notified/${id}`);
   for (const d of [null, {}, { reminderId: '../x' }, { url: 'https://example.com' }]) assert.equal(P.target(d), '#/notify');
 });
+test('同じ時刻の通知は件数でまとめ、まとめて開ける', () => {
+  const show = (same) => P.display(good, { status: 'open' }, '保険', same).options;
+  assert.equal(show(1).body, '「保険」を確認してください。');
+  assert.equal(show(2).body, '確認したい契約が2件あります。');
+  assert.equal(show(2).tag, show(1).tag);
+  assert.equal(P.target(show(1).data), `#/notified/${id}`);
+  assert.equal(P.target(show(2).data), '#/notified/0123456789abcdef');
+  assert.equal(P.target({ reminderId: id, groupId: '../x' }), `#/notified/${id}`);
+});
