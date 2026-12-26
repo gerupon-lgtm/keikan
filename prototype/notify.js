@@ -1,9 +1,10 @@
 // 通知の登録・予約・取消。契約の保存場所とは分け、通知側が失敗しても契約に影響させない。
 // サーバーへ渡すのは、端末の配信先・無作為な番号・日時だけ。
-import { KINDS, definition, openFrom, mergeDefinition, sameDefinition } from './schedule.js?v=trial-0.5.0';
-import { newRecoveryCode, parseRecovery } from './recovery.js?v=trial-0.5.0';
-import { toHalf } from './dates.js?v=trial-0.5.0';
-import { API_ORIGIN, APP_ID, NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.5.0';
+import { KINDS, definition, openFrom, mergeDefinition, sameDefinition } from './schedule.js?v=trial-0.6.0';
+import { stableId } from './merge.js?v=trial-0.6.0';
+import { newRecoveryCode, parseRecovery } from './recovery.js?v=trial-0.6.0';
+import { toHalf } from './dates.js?v=trial-0.6.0';
+import { API_ORIGIN, APP_ID, NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.6.0';
 const NAME = 'keikan-trial-notify';
 const now = () => new Date().toISOString();
 let opening;
@@ -61,12 +62,15 @@ const bytes = (b64) => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g,
 export const snapshot = () => tx(async (s) => {
   const [schedules, member, members, device, showName, reminders, outbox, log] = await Promise.all([listSchedules(s), req(s.state.get('member')), req(s.state.get('members')), req(s.state.get('device')), req(s.state.get('showName')), req(s.reminders.getAll()), req(s.outbox.getAll()), req(s.log.getAll())]);
   const [recovery, recoveryAt, recovering, hold, dropped] = await Promise.all(['recovery', 'recoveryAt', 'recovering', 'hold', 'dropped'].map(async (k) => (await req(s.state.get(k)))?.value ?? null));
-  return { recovery, recoveryAt, recovering: !!recovering, hold: hold === true, dropped: dropped === true, schedules, member: member?.value ?? null, members: members?.value ?? [], device: device?.value ?? null, showName: showName?.value === true, reminders: reminders.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)), outbox, log };
+  return { retired: await listRetired(s), recovery, recoveryAt, recovering: !!recovering, hold: hold === true, dropped: dropped === true, schedules, member: member?.value ?? null, members: members?.value ?? [], device: device?.value ?? null, showName: showName?.value === true, reminders: reminders.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)), outbox, log };
 }, 'readonly');
 /** 契約と種類ごとに1つ。サーバーに預けた規則の控えと、反映の状態。 */
 const keyOf = (x) => `schedule:${x.contractId}:${x.kind}`;
 const listSchedules = async (s) => (await req(s.state.getAll(IDBKeyRange.bound('schedule:', 'schedule:~')))).map((x) => x.value);
 const putSchedule = (s, value) => req(s.state.put({ key: keyOf(value), value }));
+/** 連携した全端末で同じになる番号。管理する端末が何台あっても、1つの対象は1つの規則になる。 */
+const scheduleId = (member, x) => stableId('schedule', member.groupId, x.contractId, x.kind);
+const listRetired = async (s) => (await req(s.state.getAll(IDBKeyRange.bound('retire:', 'retire:~')))).map((x) => x.value);
 export const isPending = (x) => x.sent < x.revision;
 export const getGroup = (id) => tx(async (s) => (await req(s.state.get(`group:${id}`)))?.value.ids ?? [], 'readonly');
 /**
@@ -74,17 +78,24 @@ export const getGroup = (id) => tx(async (s) => (await req(s.state.get(`group:${
  * 途中で閉じても、次に開いたときに必ず追いつく。
  */
 export const reconcile = (contracts) => tx(async (s) => {
-  if (!(await req(s.state.get('member')))) return false;
+  const member = (await req(s.state.get('member')))?.value;
+  if (!member?.groupId) return false;
   let changed = false;
   const put = async (x) => { changed = true; await putSchedule(s, x); };
   const old = new Map((await listSchedules(s)).map((x) => [keyOf(x), x]));
+  // 前の版や前の連携の番号で預けた規則は、共通の番号で登録し直してから、古いほうを止める。
+  for (const [key, x] of old) if (x.id !== scheduleId(member, x)) {
+    if (x.sent) await req(s.state.put({ key: `retire:${x.id}`, value: { id: x.id, retryAt: 0, tries: 0 } }));
+    const next = { ...renew(x), id: scheduleId(member, x) };
+    old.set(key, next); await put(next);
+  }
   // mine はこの端末の契約から作った規則、def はサーバーへ送る規則。ほかの端末の変更は def にだけ重なる。
   const change = (cur, mine, more) => put({ ...cur, mine, def: mergeDefinition(cur.mine ?? cur.def, mine, cur.def), revision: cur.revision + 1, tries: 0, retryAt: 0, error: '', ...more });
   for (const c of contracts) for (const kind of KINDS) {
     const key = keyOf({ contractId: c.id, kind }), cur = old.get(key), want = definition(c, kind), open = openFrom(c, kind);
     old.delete(key);
     if (!cur && !want) continue;
-    if (!cur) { await put({ id: crypto.randomUUID(), contractId: c.id, kind, revision: 1, sent: 0, def: want, mine: want, base: null, openFrom: open, nextAt: null, tries: 0, retryAt: 0, error: '' }); continue; }
+    if (!cur) { await put({ id: scheduleId(member, { contractId: c.id, kind }), contractId: c.id, kind, revision: 1, sent: 0, def: want, mine: want, base: null, openFrom: open, nextAt: null, tries: 0, retryAt: 0, error: '' }); continue; }
     const mine = want ?? { ...(cur.mine ?? cur.def), status: 'stopped' };
     if (!sameDefinition(cur.mine ?? cur.def, mine)) await change(cur, mine, { openFrom: open });
     else if (cur.openFrom !== open) await put({ ...cur, openFrom: open });
@@ -135,7 +146,7 @@ async function retire(s, device) {
 /** 今の連携だけに関わる控え。別の連携に移ったら引き継がない。 */
 const PER_GROUP = ['check', 'recovery', 'recoveryAt', 'hold'];
 const proof = (d) => ({ deviceId: d.deviceId, deviceSecret: d.deviceSecret });
-const saveMember = (s, m) => req(s.state.put({ key: 'member', value: { memberId: m.memberId, memberSecret: m.memberSecret, role: m.role } }));
+const saveMember = (s, m) => req(s.state.put({ key: 'member', value: { memberId: m.memberId, memberSecret: m.memberSecret, role: m.role, groupId: m.groupId } }));
 /** この端末の受信を、連携の中の自分に結び付ける。最初の端末なら連携を新しく作る。失敗しても次に開いたときに続ける。 */
 async function bind() {
   const { device, member } = await snapshot();
@@ -268,7 +279,7 @@ export async function recover(text) {
     for (const x of await listSchedules(s)) await req(s.state.delete(keyOf(x)));
     for (const k of ['members', 'dropped', 'recovering', ...PER_GROUP]) await req(s.state.delete(k));
     if (old && old.memberId !== r.memberId) await req(s.outbox.add({ kind: 'leave', opId: crypto.randomUUID(), member: old, tries: 0, nextAt: 0 }));
-    await saveMember(s, { ...r, role: made.role });
+    await saveMember(s, { ...r, role: made.role, groupId: made.groupId });
     await req(s.state.put({ key: 'recovery', value: { code: r.newCode, at: made.recoveryCodeAt } }));
     await req(s.state.put({ key: 'recoveryAt', value: made.recoveryCodeAt }));
     // 台帳が古いかもしれないので、本人が確かめるまで規則を送らない。
@@ -276,13 +287,16 @@ export async function recover(text) {
     await note(s, '通知の管理を復旧');
   });
 }
-/** 契約を確かめた後に、新しい番号で登録し直す。古い番号は使い回さない。 */
+/** 契約を確かめた後に登録し直す。復旧で連携が変わるので、番号も新しくなる。 */
 export const resume = () => tx(async (s) => {
-  for (const x of await listSchedules(s)) await putSchedule(s, renew(x));
+  const member = (await req(s.state.get('member'))).value;
+  for (const x of await listSchedules(s)) await putSchedule(s, { ...renew(x), id: scheduleId(member, x) });
   await req(s.state.delete('hold'));
   await note(s, '契約を確かめて通知を再開');
 });
-const renew = (x) => ({ ...x, id: crypto.randomUUID(), revision: 1, sent: 0, base: null, nextAt: null, checkedAt: 0, tries: 0, retryAt: 0, error: '' });
+/** 端末の契約だけを消すとき。規則を止めず、控えだけを外す。ほかの端末の通知は続く。 */
+export const forgetSchedules = () => tx(async (s) => { for (const x of await listSchedules(s)) await req(s.state.delete(keyOf(x))); });
+const renew = (x) => ({ ...x, revision: 1, sent: 0, base: null, nextAt: null, checkedAt: 0, tries: 0, retryAt: 0, error: '' });
 let listedAt = 0;
 /** 端末の一覧と自分の役割を確かめる。変わっていたら true。 */
 export async function refreshMembers(force = false) {
@@ -435,13 +449,28 @@ async function sendSchedule(x, member) {
       await putSchedule(s, { ...cur, def, base: theirs.definition, sent: theirs.revision, revision: same ? theirs.revision : Math.max(theirs.revision, cur.revision) + 1, ...(same ? { nextAt: theirs.nextAt, checkedAt: Date.now() } : {}), tries: 0, retryAt: 0, error: '' });
       await note(s, '別の端末の変更と合わせた', x.id);
     }
-    // サーバー側で見つからない番号は使い回さない。
-    else if (error.code === 'SCHEDULE_NOT_FOUND') await putSchedule(s, renew(cur));
+    // サーバーから消えていたら、最初から登録し直す。
+    else if (error.code === 'SCHEDULE_NOT_FOUND' && x.sent) await putSchedule(s, renew(cur));
     else {
       const tries = cur.tries + 1, wait = error.retryAfter ? error.retryAfter * 1000 : Math.min(300_000, 5000 * 2 ** (tries - 1));
       await putSchedule(s, { ...cur, tries, error: error.message, retryAt: error.retryable ? Date.now() + wait : error.code === 'APP_NOT_FOUND' ? Date.now() + 3600e3 : NEVER });
     }
   });
+}
+/** 番号を変えた後の、古い規則を止める。新しい規則が届いた後にだけ送る。 */
+async function sendRetired(member) {
+  if ((await snapshot()).schedules.some(isPending)) return false;
+  let done = false;
+  for (const x of await tx(listRetired, 'readonly')) {
+    if (x.retryAt > Date.now()) continue;
+    let error;
+    // 先に確かめる。もうない規則へ送ると、止まった規則を新しく作ってしまう。
+    try { const cur = await readSchedule(x, member); if (cur.definition.status !== 'stopped') await asMember(member, 'PUT', `/schedules/${x.id}`, { memberId: member.memberId, revision: cur.revision + 1, base: cur.revision, ...cur.definition, status: 'stopped' }); } catch (e) { error = e; }
+    const retry = error?.retryable || error?.code === 'STALE_REVISION';
+    await tx((s) => (retry ? req(s.state.put({ key: `retire:${x.id}`, value: { ...x, tries: x.tries + 1, retryAt: Date.now() + Math.min(300_000, 5000 * 2 ** x.tries) } })) : req(s.state.delete(`retire:${x.id}`))));
+    done = true;
+  }
+  return done;
 }
 const readSchedule = (x, member) => asMember(member, 'GET', `/schedules/${x.id}?memberId=${member.memberId}`);
 /** 予定を過ぎた分だけ、次の予定を聞き直す。見られなくても通知には影響しない。 */
@@ -476,7 +505,7 @@ export function flush() {
         if (!o) {
           // 承認されるまでと、復旧後に契約を確かめるまでは送らず、端末に残しておく。
           const x = member?.role === 'manager' && !hold && schedules.find((y) => isPending(y) && y.retryAt <= Date.now());
-          if (!x) return changed;
+          if (!x) return (member?.role === 'manager' && !hold && await sendRetired(member)) || changed;
           await sendSchedule(x, member);
           changed = true;
           continue;
@@ -493,8 +522,8 @@ export function flush() {
 }
 /** 次に送る時刻。送信待ちがなければ null。 */
 export async function nextTry() {
-  const { outbox, schedules, member, hold } = await snapshot();
-  const at = Math.min(...outbox.map((o) => o.nextAt), ...(member?.role === 'manager' && !hold ? schedules : []).filter(isPending).map((x) => x.retryAt));
+  const { outbox, schedules, member, hold } = await snapshot(), retired = member?.role === 'manager' && !hold ? await tx(listRetired, 'readonly') : [];
+  const at = Math.min(...outbox.map((o) => o.nextAt), ...(member?.role === 'manager' && !hold ? schedules : []).filter(isPending).map((x) => x.retryAt), ...retired.map((x) => x.retryAt));
   return at < NEVER ? at : null;
 }
 export const retryNow = () => tx(async (s) => { for (const x of await listSchedules(s)) if (isPending(x)) await putSchedule(s, { ...x, retryAt: 0 }); for (const o of await req(s.outbox.getAll())) await req(s.outbox.put({ ...o, nextAt: 0 })); });

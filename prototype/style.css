@@ -126,3 +126,10 @@ input.check{width:7em;text-align:center;letter-spacing:.2em}
 .code{font-size:20px;font-weight:700;letter-spacing:.06em;text-align:center;line-height:1.8;margin:12px 0;text-wrap:balance;user-select:all}
 .code span{display:inline-block}
 .warn{background:var(--ambersoft);color:#5c3a00;font-size:14px;padding:10px 12px;border-radius:8px}
+.syncline{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;font-size:14px;color:var(--sub);margin:0 0 12px}
+.syncline .grow{flex:1}
+.syncline a:not(.badge){color:var(--blue,#1d4ed8);padding:8px 0}
+.syncline a.badge{text-decoration:none}
+.pickone{border-top:1px solid var(--line);padding:12px 0}
+.pickone dl{margin:0 0 10px}
+.pickone dd{overflow-wrap:anywhere}

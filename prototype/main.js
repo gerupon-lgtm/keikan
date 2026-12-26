@@ -1,12 +1,16 @@
-import { VERSION, STAGE } from './version.js?v=trial-0.5.0';
-import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.5.0';
-import * as db from './db.js?v=trial-0.5.0';
-import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.5.0';
-import * as notify from './notify.js?v=trial-0.5.0';
-import { actionsBody } from './actions-view.js?v=trial-0.5.0';
-import { switchPeriods, payOn } from './schedule.js?v=trial-0.5.0';
-import { joinPage } from './link-view.js?v=trial-0.5.0';
-import { notifyBody, notifiedBody } from './notify-view.js?v=trial-0.5.0';
+import { VERSION, STAGE } from './version.js?v=trial-0.6.0';
+import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.6.0';
+import * as db from './db.js?v=trial-0.6.0';
+import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.6.0';
+import * as notify from './notify.js?v=trial-0.6.0';
+import { actionsBody } from './actions-view.js?v=trial-0.6.0';
+import { switchPeriods, payOn } from './schedule.js?v=trial-0.6.0';
+import * as drive from './drive.js?v=trial-0.6.0';
+import * as cloud from './sync.js?v=trial-0.6.0';
+import { joinText, lookOf, syncBody, syncLine } from './sync-view.js?v=trial-0.6.0';
+import { sharedFingerprint } from './merge.js?v=trial-0.6.0';
+import { joinPage } from './link-view.js?v=trial-0.6.0';
+import { notifyBody, notifiedBody } from './notify-view.js?v=trial-0.6.0';
 
 const $ = (s, r = document) => r.querySelector(s);
 const app = $('#app');
@@ -77,20 +81,21 @@ function due(c) {
   return n < 0 ? { text: `${-n}日超過`, cls: 'late' } : n === 0 ? { text: '今日', cls: '' } : { text: `あと${n}日`, cls: '' };
 }
 async function viewList() {
+  const line = syncLine(await cloud.status());
   const list = (await db.listContracts()).sort((a, b) => (a.deadline || '9').localeCompare(b.deadline || '9') || a.name.localeCompare(b.name, 'ja') || (a.id < b.id ? -1 : 1));
   if (!list.length) {
-    shell('list', `<div class="head"><h1>契約一覧</h1><span class="badge">0件</span></div><div class="card empty"><p>まだ契約がありません。<br>名前だけで登録できます。</p><a class="btn main" style="text-decoration:none;display:inline-block" href="#/new">契約を追加</a><button class="btn" data-act="sample">架空の2件を入れる</button></div>`);
+    shell('list', `<div class="head"><h1>契約一覧</h1><span class="badge">0件</span></div>${line}<div class="card empty"><p>まだ契約がありません。<br>名前だけで登録できます。</p><a class="btn main" style="text-decoration:none;display:inline-block" href="#/new">契約を追加</a><button class="btn" data-act="sample">架空の2件を入れる</button></div>`);
     return;
   }
   const li = list.map((c) => { const d = due(c); return `<li><button class="row" data-open="${c.id}"><span class="l"><span class="name">${esc(c.name)}</span><small class="num ${d.cls === 'late' ? 'late-text' : ''}">${c.deadline ? `${isoToField(c.deadline)}　${d.text}` : d.text}</small></span><span class="r"><b class="num">${formatYen(c.amount)}</b><small>${kind(c)}・${cycle(c)}</small></span></button></li>`; }).join('');
   const tr = list.map((c) => { const d = due(c); return `<tr><td><button class="open" data-open="${c.id}">${esc(c.name)}</button></td><td><span class="badge ${c.direction === 'pay' ? '' : 'in'}">${kind(c)}</span> ${cycle(c)}</td><td class="right num"><b>${formatYen(c.amount)}</b></td><td class="num">${c.endDate ? isoToField(c.endDate) : '—'}</td><td class="num">${c.deadline ? isoToField(c.deadline) : '—'} <span class="badge ${d.cls}">${d.text}</span></td></tr>`; }).join('');
-  shell('list', `<div class="head"><h1>契約一覧</h1><span class="badge">${list.length}件</span></div><ul class="rows">${li}</ul><div class="tablebox"><table class="list"><thead><tr><th>契約名</th><th>種類</th><th class="right">金額</th><th>契約終了日</th><th>申込期限</th></tr></thead><tbody>${tr}</tbody></table></div>`);
+  shell('list', `<div class="head"><h1>契約一覧</h1><span class="badge">${list.length}件</span></div>${line}<ul class="rows">${li}</ul><div class="tablebox"><table class="list"><thead><tr><th>契約名</th><th>種類</th><th class="right">金額</th><th>契約終了日</th><th>申込期限</th></tr></thead><tbody>${tr}</tbody></table></div>`);
 }
 
 const pickField = (id, label, type, value, hint) => `<div class="f" data-field="${id}"><label for="${id}">${label}<span class="opt">任意</span></label><div class="pick"><input type="text" id="${id}" inputmode="numeric" autocomplete="off" placeholder="${type === 'date' ? '例 20270331' : '例 0930'}" value="${esc(value)}" aria-describedby="${id}-h ${id}-e"><span class="ic">${type === 'date' ? CAL : CLOCK}</span><input class="picker" type="${type}" ${type === 'date' ? 'min="1900-01-01" max="2999-12-31"' : ''} aria-label="${label}を${type === 'date' ? 'カレンダー' : '時計'}で選ぶ"></div><p class="hint num" id="${id}-h">${hint}</p><p class="err" id="${id}-e"></p></div>`;
 
 async function viewForm(id) {
-  const c = id ? await db.getContract(id) : null;
+  const c = id ? await db.getContract(id) : null, baseOp = id ? await db.currentOp(id) : null;
   if (id && !c) { toast('この契約は見つかりませんでした。'); go('#/'); return; }
   const v = c ?? { name: '', direction: 'pay', amount: '', cycle: 'month', endDate: '', deadline: '', notifyTime: '09:00', memo: '' };
   const payShift = v.payShift ?? 'none', noticeOn = payOn(v);
@@ -147,13 +152,14 @@ async function viewForm(id) {
     const b = $('button[type=submit]', f); b.disabled = true;
     const box = $('.alert', f); box.hidden = true;
     try {
-      await db.saveContract(out, { opId: me.opId, baseRev: me.baseRev, failForTest: failNext });
+      await db.saveContract(out, { opId: me.opId, baseRev: me.baseRev, baseOp, failForTest: failNext });
       if (form === me) form = null;
       me.stop();
       channel?.postMessage('changed');
       toast('この端末に保存しました。');
       go('#/');
       syncNotify();
+      syncDrive(true);
       navigator.storage?.persist?.().catch(() => {});
     } catch (err) {
       me.busy = false; b.disabled = false; failNext = false;
@@ -221,6 +227,7 @@ async function render() {
     const joining = route.match(/^#\/link\/(\d{8})$/);
     if (route === '#/new') await viewForm();
     else if (m) await viewForm(m[1]);
+    else if (route === '#/sync') { const [s, contracts] = await Promise.all([cloud.status(), db.listContracts()]); if (s.ready) drive.prepare().catch(() => {}); shell('sync', syncBody(s, { esc, jst, contracts, print: sharedFingerprint(contracts) })); }
     else if (route === '#/check') await viewCheck();
     else if (route === '#/notify') { shell('notify', await notifyBody(await view())); app.querySelectorAll('#code,.check,#recovery').forEach((x) => attachSelectAll(x)); }
     else if (joining) { shell('notify', joinPage(joining[1])); attachSelectAll($('#code')); }
@@ -268,7 +275,12 @@ document.addEventListener('click', async (e) => {
   if (act === 'back') { if (await mayLeave()) go('#/'); }
   if (act === 'reload') location.reload();
   if (act === 'sample') { b.disabled = true; try { await addSamples(); go('#/'); } catch (x) { b.disabled = false; toast(`入れられませんでした。${x.message}`); } }
-  if (act === 'clear' && await ask('契約をすべて消しますか？', 'この端末の試作に入れた契約と保存の記録を消します。元に戻せません。', 'すべて消す', '戻る', true)) { await db.clearContracts(); await notify.cancel((x) => x.contractId).catch(() => {}); syncNotify(); channel?.postMessage('changed'); toast('契約を消しました。'); render(); }
+  if (act === 'clear') {
+    const { on } = await db.syncState();
+    if (!(await ask('契約をすべて消しますか？', on ? 'この端末の契約と記録を消し、同期から外します。Driveとほかの端末の契約は消えず、通知も続きます。' : 'この端末の試作に入れた契約と保存の記録を消します。元に戻せません。', 'すべて消す', '戻る', true))) return;
+    if (on) { drive.forget(); await notify.forgetSchedules().catch(() => {}); }
+    await db.clearContracts(); await notify.cancel((x) => x.contractId).catch(() => {}); syncNotify(); channel?.postMessage('changed'); toast('契約を消しました。'); render();
+  }
   if (act?.startsWith('link-')) {
     const id = b.dataset.id, value = act === 'link-join' ? b.closest('#link').querySelector('#code').value : act === 'link-approve' ? $(`#check-${id}`).value : '';
     b.disabled = true;
@@ -290,6 +302,21 @@ document.addEventListener('click', async (e) => {
     channel?.postMessage('changed');
     await render();
     syncNotify();
+    return;
+  }
+  if (act?.startsWith('sync-')) {
+    b.disabled = true;
+    try {
+      if (act === 'sync-start' && await cloud.start((x) => ask('契約を合わせますか？', joinText(x), '合わせる', 'やめる'))) toast('同期を始めました。');
+      if (act === 'sync-reconnect') { await cloud.reconnect(); toast('再接続しました。'); }
+      if (act === 'sync-now') await cloud.sync(true);
+      if (act === 'sync-refill') { await db.refill(); await cloud.sync(true); toast('控えからDriveへ戻しました。'); }
+      if (act === 'sync-pause') { const { paused } = await db.syncState(); await db.setSync({ paused: !paused }); }
+      if (act === 'sync-pick') { await db.decideConflict(b.dataset.id, b.dataset.pick, b.dataset.heads.split(','), { opId: newId() }); toast('選んだ内容にしました。'); }
+    } catch (x) { toast(x.message); }
+    channel?.postMessage('changed');
+    await render();
+    syncNotify(); syncDrive(true);
     return;
   }
   if (act?.startsWith('recover-')) {
@@ -324,6 +351,7 @@ document.addEventListener('click', async (e) => {
     try {
       const x = JSON.parse(t.value);
       if (x?.v !== 1 || !Array.isArray(x.contracts) || !Array.isArray(x.schedules)) throw new Error('写しの形が違います。');
+      if ((await db.syncState()).on) throw new Error('Driveと同期しているため、写しは使えません。');
       if ((await db.listContracts()).length) throw new Error('この端末に契約があります。先に「契約をすべて消す」を押してください。');
       await notify.importSchedules(x.schedules, x.contracts);
       await db.importContracts(x.contracts);
@@ -348,7 +376,7 @@ document.addEventListener('click', async (e) => {
     } catch (x) { toast(`保存できませんでした。${x.message}`); }
     channel?.postMessage('changed');
     await render();
-    syncNotify();
+    syncNotify(); syncDrive(true);
     return;
   }
   if (act?.startsWith('notify-')) {
@@ -377,6 +405,7 @@ document.addEventListener('click', async (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'fail') failNext = e.target.checked;
+  if (e.target.id === 'every') db.setSync({ every: Number(e.target.value) }).then(() => syncDrive());
   if (e.target.id === 'show-name') notify.setShowName(e.target.checked).catch(() => toast('設定を保存できませんでした。'));
 });
 
@@ -398,10 +427,23 @@ async function syncNotify() {
     if (at !== null) notifyTimer = setTimeout(syncNotify, Math.min(2 ** 31 - 1, Math.max(1000, at - Date.now())));
   } catch { /* 通知側の不調で契約の操作を止めない */ }
 }
-addEventListener('online', () => { notify.retryNow().then(syncNotify, () => {}); });
+/** Driveとの同期。契約の保存とは別に進め、失敗しても契約の画面を止めない。 */
+let driveTimer;
+async function syncDrive(force = false) {
+  try {
+    const changed = await cloud.sync(force), s = await cloud.status(), shown = $('#syncline')?.dataset.look;
+    if (changed) { channel?.postMessage('changed'); syncNotify(); }
+    // 画面に出ている状態と違えば描き直す。入力中と確認中は触らない。
+    if ((changed || (shown !== undefined && shown !== lookOf(s))) && !form && !$('#ask')?.open && /^#\/($|sync|actions)/.test(route)) render();
+    clearTimeout(driveTimer);
+    if (!['off', 'paused', 'reconnect', 'account'].includes(s.kind)) driveTimer = setTimeout(() => { if (!document.hidden) syncDrive(); }, cloud.waitMs(s.every));
+  } catch { /* 同期の不調で契約の操作を止めない */ }
+}
+cloud.onExpire(() => syncDrive());
+addEventListener('online', () => { syncDrive(true); notify.retryNow().then(syncNotify, () => {}); });
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden) return;
-  syncNotify();
+  syncNotify(); syncDrive(true);
   // 端末の設定で許可を変えて戻ってきたら、画面も合わせる。変わっていなければ選択中の内容を残す。
   const shown = $('#health')?.dataset.health;
   if (shown && !form && shown !== await notify.health().catch(() => shown) && route === '#/notify') render();

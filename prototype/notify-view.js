@@ -1,11 +1,11 @@
 // 通知の検証画面の組み立て。
-import * as n from './notify.js?v=trial-0.5.0';
-import { linkCard } from './link-view.js?v=trial-0.5.0';
-import { DROPPED, holdCard, keepCard, recoverCard } from './recovery-view.js?v=trial-0.5.0';
-import { actionCard } from './actions-view.js?v=trial-0.5.0';
-import { actions } from './schedule.js?v=trial-0.5.0';
-import { todayJst } from './dates.js?v=trial-0.5.0';
-import { API_ORIGIN, APP_ID, NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.5.0';
+import * as n from './notify.js?v=trial-0.6.0';
+import { linkCard } from './link-view.js?v=trial-0.6.0';
+import { DROPPED, holdCard, keepCard, recoverCard } from './recovery-view.js?v=trial-0.6.0';
+import { actionCard } from './actions-view.js?v=trial-0.6.0';
+import { actions } from './schedule.js?v=trial-0.6.0';
+import { todayJst } from './dates.js?v=trial-0.6.0';
+import { API_ORIGIN, APP_ID, NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.6.0';
 
 const HEALTH = {
   on: ['有効', 'in', ''], off: ['未設定', 'wait', '通知を使わなくても、契約の管理はそのまま使えます。'],

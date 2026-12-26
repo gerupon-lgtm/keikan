@@ -1,6 +1,6 @@
 // 対応と通知の計算。画面や保存に依存しない。
 // 通知サーバー（atoqueue の apps/api/src/schedules）と同じ決まりで計算する。
-import { NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.5.0';
+import { NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.6.0';
 
 // 内閣府「国民の祝日」公表分（2026-12-26 照合）。
 export const HOLIDAYS_THROUGH = '2027-12-31';
