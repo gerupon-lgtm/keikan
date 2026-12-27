@@ -1,5 +1,5 @@
 // 端末内データベース。契約と変更記録は必ず同じ処理で確定する。
-import { VERSION } from './version.js?v=trial-0.3.0';
+import { VERSION } from './version.js?v=trial-0.3.1';
 export const DB_NAME = 'keikan-trial';
 export const DB_VERSION = 1;
 let opening;
@@ -67,6 +67,20 @@ export const saveContract = (input, { opId, baseRev = 0, failForTest = false }) 
 export const updateContract = (id, change, { opId, kind }) => write(id, opId, (cur) => {
   if (!cur) throw new Error('この契約は見つかりませんでした。');
   return { input: change(cur), kind };
+});
+/** 複数の契約を1つの処理で追加する。途中で失敗したら、1件も追加しない。 */
+export const addContracts = (list, { failForTest = false } = {}) => tx(['contracts', 'operations', 'meta'], 'readwrite', async (t) => {
+  const cs = t.objectStore('contracts'), os = t.objectStore('operations'), at = new Date().toISOString();
+  let n = 0;
+  for (const { input, opId } of list) {
+    if (await req(os.get(opId))) continue;
+    await req(cs.add({ ...input, rev: 1, createdAt: at, updatedAt: at }));
+    await req(os.add({ opId, at, kind: 'ファイルから登録', contractId: input.id, rev: 1, appVersion: VERSION }));
+    n += 1;
+  }
+  if (failForTest) throw new Error('試験用に保存を失敗させました。');
+  await req(t.objectStore('meta').put({ key: 'ledger', fingerprint: fingerprint(await req(cs.getAll())), savedAt: at }));
+  return n;
 });
 function write(id, opId, decide, failForTest = false) {
   return tx(['contracts', 'operations', 'meta'], 'readwrite', async (t) => {

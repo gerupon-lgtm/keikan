@@ -1,11 +1,13 @@
-import { VERSION, STAGE } from './version.js?v=trial-0.3.0';
-import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.3.0';
-import * as db from './db.js?v=trial-0.3.0';
-import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.3.0';
-import * as notify from './notify.js?v=trial-0.3.0';
-import { actionsBody } from './actions-view.js?v=trial-0.3.0';
-import { switchPeriods, payOn } from './schedule.js?v=trial-0.3.0';
-import { notifyBody, notifiedBody } from './notify-view.js?v=trial-0.3.0';
+import * as files from './import-view.js?v=trial-0.3.1';
+import { moneyAct, moneyBody, setHead } from './money-view.js?v=trial-0.3.1';
+import { VERSION, STAGE } from './version.js?v=trial-0.3.1';
+import { todayJst, daysBetween, withWeekday, isoToField, parseDateField, parseTimeField, parseAmount, formatYen } from './dates.js?v=trial-0.3.1';
+import * as db from './db.js?v=trial-0.3.1';
+import { attachPickerField, attachSelectAll } from './fields.js?v=trial-0.3.1';
+import * as notify from './notify.js?v=trial-0.3.1';
+import { actionsBody } from './actions-view.js?v=trial-0.3.1';
+import { switchPeriods, payOn } from './schedule.js?v=trial-0.3.1';
+import { notifyBody, notifiedBody } from './notify-view.js?v=trial-0.3.1';
 
 const $ = (s, r = document) => r.querySelector(s);
 const app = $('#app');
@@ -60,7 +62,7 @@ function shell(current, body) {
   shell.last = current;
   document.body.className = 'main';
   app.innerHTML = `${updateBar()}<header class="top"><div class="brand"><img src="./icons/icon.svg" alt="">ケイカン</div><span class="badge wait">検証版</span>
-    <nav class="nav" aria-label="主な画面"><a href="#/" ${current === 'list' ? 'aria-current="page"' : ''}>契約一覧</a><a href="#/actions" ${current === 'actions' ? 'aria-current="page"' : ''}>対応</a><a href="#/notify" ${current === 'notify' ? 'aria-current="page"' : ''}>通知</a><a href="#/check" ${current === 'check' ? 'aria-current="page"' : ''}>検証</a></nav>
+    <nav class="nav" aria-label="主な画面"><a href="#/" ${current === 'list' ? 'aria-current="page"' : ''}>契約一覧</a><a href="#/actions" ${current === 'actions' ? 'aria-current="page"' : ''}>対応</a><a href="#/money" ${current === 'money' ? 'aria-current="page"' : ''}>金額</a><a href="#/notify" ${current === 'notify' ? 'aria-current="page"' : ''}>通知</a><a href="#/check" ${current === 'check' ? 'aria-current="page"' : ''}>検証</a></nav>
     <span class="grow"></span><a class="btn main" style="text-decoration:none" href="#/new">＋ 契約を追加</a></header>
     <div class="warnbar">試作です。実際の契約は入れず、架空の内容で試してください。</div>
     <main>${body}</main><footer><span>${VERSION}　${STAGE}</span><span>© 2026 SIKUMI LAB</span></footer>`;
@@ -76,12 +78,12 @@ function due(c) {
 async function viewList() {
   const list = (await db.listContracts()).sort((a, b) => (a.deadline || '9').localeCompare(b.deadline || '9') || a.name.localeCompare(b.name, 'ja') || (a.id < b.id ? -1 : 1));
   if (!list.length) {
-    shell('list', `<div class="head"><h1>契約一覧</h1><span class="badge">0件</span></div><div class="card empty"><p>まだ契約がありません。<br>名前だけで登録できます。</p><a class="btn main" style="text-decoration:none;display:inline-block" href="#/new">契約を追加</a><button class="btn" data-act="sample">架空の2件を入れる</button></div>`);
+    shell('list', `<div class="head"><h1>契約一覧</h1><span class="badge">0件</span></div><div class="card empty"><p>まだ契約がありません。<br>名前だけで登録できます。</p><a class="btn main" style="text-decoration:none;display:inline-block" href="#/new">契約を追加</a><a class="btn linkbtn" href="#/import">ファイルから追加</a><button class="btn" data-act="sample">架空の2件を入れる</button></div>`);
     return;
   }
   const li = list.map((c) => { const d = due(c); return `<li><button class="row" data-open="${c.id}"><span class="l"><span class="name">${esc(c.name)}</span><small class="num ${d.cls === 'late' ? 'late-text' : ''}">${c.deadline ? `${isoToField(c.deadline)}　${d.text}` : d.text}</small></span><span class="r"><b class="num">${formatYen(c.amount)}</b><small>${kind(c)}・${cycle(c)}</small></span></button></li>`; }).join('');
   const tr = list.map((c) => { const d = due(c); return `<tr><td><button class="open" data-open="${c.id}">${esc(c.name)}</button></td><td><span class="badge ${c.direction === 'pay' ? '' : 'in'}">${kind(c)}</span> ${cycle(c)}</td><td class="right num"><b>${formatYen(c.amount)}</b></td><td class="num">${c.endDate ? isoToField(c.endDate) : '—'}</td><td class="num">${c.deadline ? isoToField(c.deadline) : '—'} <span class="badge ${d.cls}">${d.text}</span></td></tr>`; }).join('');
-  shell('list', `<div class="head"><h1>契約一覧</h1><span class="badge">${list.length}件</span></div><ul class="rows">${li}</ul><div class="tablebox"><table class="list"><thead><tr><th>契約名</th><th>種類</th><th class="right">金額</th><th>契約終了日</th><th>申込期限</th></tr></thead><tbody>${tr}</tbody></table></div>`);
+  shell('list', `<div class="head"><h1>契約一覧</h1><span class="badge">${list.length}件</span><span class="grow"></span><a class="btn small linkbtn" href="#/import">ファイルから追加</a></div><ul class="rows">${li}</ul><div class="tablebox"><table class="list"><thead><tr><th>契約名</th><th>種類</th><th class="right">金額</th><th>契約終了日</th><th>申込期限</th></tr></thead><tbody>${tr}</tbody></table></div>`);
 }
 
 const pickField = (id, label, type, value, hint) => `<div class="f" data-field="${id}"><label for="${id}">${label}<span class="opt">任意</span></label><div class="pick"><input type="text" id="${id}" inputmode="numeric" autocomplete="off" placeholder="${type === 'date' ? '例 20270331' : '例 0930'}" value="${esc(value)}" aria-describedby="${id}-h ${id}-e"><span class="ic">${type === 'date' ? CAL : CLOCK}</span><input class="picker" type="${type}" ${type === 'date' ? 'min="1900-01-01" max="2999-12-31"' : ''} aria-label="${label}を${type === 'date' ? 'カレンダー' : '時計'}で選ぶ"></div><p class="hint num" id="${id}-h">${hint}</p><p class="err" id="${id}-e"></p></div>`;
@@ -149,7 +151,7 @@ async function viewForm(id) {
       me.stop();
       channel?.postMessage('changed');
       toast('この端末に保存しました。');
-      go('#/');
+      go(home);
       syncNotify();
       navigator.storage?.persist?.().catch(() => {});
     } catch (err) {
@@ -208,14 +210,19 @@ async function addSamples() {
   syncNotify();
 }
 
+/** 契約の編集から戻る先。金額の内訳から開いたら、見ていた期間へ戻る。 */
+let home = '#/';
 function go(h) { if (location.hash === h) render(); else location.hash = h; }
 async function render() {
   route = location.hash || '#/';
   try {
     const m = route.match(/^#\/edit\/([\w-]+)$/), seen = route.match(/^#\/notified\/([\w-]+)$/);
     const view = async () => { const [contracts, n, health] = await Promise.all([db.listContracts(), notify.snapshot().catch(() => ({ schedules: [] })), notify.health().catch(() => 'off')]); return { contracts, esc, jst, short, schedules: n.schedules, health }; };
+    if (!m) home = '#/';
     if (route === '#/new') await viewForm();
     else if (m) await viewForm(m[1]);
+    else if (route === '#/import') shell('list', files.importBody({ esc }));
+    else if (route === '#/money') shell('money', moneyBody(await db.listContracts(), { esc, today: todayJst() }));
     else if (route === '#/check') await viewCheck();
     else if (route === '#/notify') shell('notify', await notifyBody(await view()));
     else if (route === '#/actions') { const ctx = await view(); shell('actions', actionsBody(ctx.contracts, ctx)); }
@@ -244,6 +251,7 @@ addEventListener('hashchange', async () => {
     return;
   }
   form?.stop(); form = null;
+  if (route === '#/import' && to !== route) files.forgetFile();
   render();
 });
 addEventListener('beforeunload', (e) => { if (!reloading && form?.dirty()) { e.preventDefault(); e.returnValue = ''; } });
@@ -251,14 +259,29 @@ addEventListener('beforeunload', (e) => { if (!reloading && form?.dirty()) { e.p
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-act],[data-open],[data-check]');
   if (!b) return;
-  if (b.dataset.open) { go(`#/edit/${b.dataset.open}`); return; }
+  if (b.dataset.open) { home = route === '#/money' ? route : '#/'; go(`#/edit/${b.dataset.open}`); return; }
   if (b.dataset.check) {
     await db.setCheck(b.dataset.check, b.dataset.val);
     b.parentElement.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b));
     return;
   }
   const act = b.dataset.act;
-  if (act === 'back') { if (await mayLeave()) go('#/'); }
+  if (act === 'back') { if (await mayLeave()) go(home); }
+  if (act === 'import-same') { files.selectSame(!!b.dataset.on); render(); }
+  if (act === 'import-add') {
+    const list = files.chosen();
+    b.disabled = true;
+    try {
+      const n = await db.addContracts(list.map(({ contract: { noticePay, ...c }, opId }) => ({ input: { ...c, payPeriods: switchPeriods([], noticePay, todayJst()) }, opId })), { failForTest: failNext });
+      files.forgetFile();
+      channel?.postMessage('changed');
+      toast(`${n}件を追加しました。`);
+      go('#/');
+      syncNotify();
+      navigator.storage?.persist?.().catch(() => {});
+    } catch (x) { failNext = false; b.disabled = false; toast(`追加できませんでした。1件も登録していません。${x?.name === 'QuotaExceededError' ? '端末の空き容量が足りません。' : x.message}`); }
+  }
+  if (act === 'money') { const where = moneyAct(b); await render(); $(where)?.focus({ preventScroll: true }); }
   if (act === 'reload') location.reload();
   if (act === 'sample') { b.disabled = true; try { await addSamples(); go('#/'); } catch (x) { b.disabled = false; toast(`入れられませんでした。${x.message}`); } }
   if (act === 'clear' && await ask('契約をすべて消しますか？', 'この端末の試作に入れた契約と保存の記録を消します。元に戻せません。', 'すべて消す', '戻る', true)) { await db.clearContracts(); await notify.cancel((x) => x.contractId).catch(() => {}); syncNotify(); channel?.postMessage('changed'); toast('契約を消しました。'); render(); }
@@ -308,6 +331,15 @@ document.addEventListener('click', async (e) => {
   if (act === 'update' && await mayLeave()) { b.disabled = true; updating = true; waiting?.postMessage('activate'); }
 });
 document.addEventListener('change', (e) => {
+  if (e.target.id === 'import-file' && e.target.files[0]) {
+    const file = e.target.files[0];
+    db.listContracts().then((existing) => files.openFile(file, { existing, newId })).then(async () => {
+      if (route !== '#/import') { files.forgetFile(); return; }
+      await render(); $('#import-check,#import-error')?.scrollIntoView({ block: 'start' });
+    });
+  }
+  if (e.target.dataset.import) { files.selectRow(Number(e.target.dataset.import), e.target.checked); const n = files.chosen().length, b = $('[data-act=import-add]'); b.textContent = `${n}件を追加する`; b.disabled = !n; }
+  if (e.target.id === 'year-head') { setHead(Number(e.target.value)); render().then(() => $('#year-head')?.focus({ preventScroll: true })); }
   if (e.target.id === 'fail') failNext = e.target.checked;
   if (e.target.id === 'show-name') notify.setShowName(e.target.checked).catch(() => toast('設定を保存できませんでした。'));
 });

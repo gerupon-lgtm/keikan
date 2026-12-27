@@ -1,8 +1,8 @@
-const VERSION = 'trial-0.3.0';
+const VERSION = 'trial-0.3.1';
 const CACHE = `keikan-${VERSION}`;
 const Q = `?v=${VERSION}`;
-importScripts('./push-display.js?v=trial-0.3.0');
-const FILES = ['./', `./style.css${Q}`, `./main.js${Q}`, `./version.js${Q}`, `./dates.js${Q}`, `./db.js${Q}`, `./fields.js${Q}`, `./config.js${Q}`, `./notify.js${Q}`, `./notify-view.js${Q}`, `./schedule.js${Q}`, `./actions-view.js${Q}`,
+importScripts('./push-display.js?v=trial-0.3.1');
+const FILES = ['./', `./style.css${Q}`, `./main.js${Q}`, `./version.js${Q}`, `./dates.js${Q}`, `./db.js${Q}`, `./fields.js${Q}`, `./config.js${Q}`, `./notify.js${Q}`, `./notify-view.js${Q}`, `./schedule.js${Q}`, `./actions-view.js${Q}`, `./money.js${Q}`, `./money-view.js${Q}`, `./sheet.js${Q}`, `./import.js${Q}`, `./import-view.js${Q}`, `./keikan-import.xlsx${Q}`,
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => e.waitUntil(
