@@ -1,5 +1,5 @@
 // 端末の連携の画面。番号の発行・参加・管理の承認。
-import qrcode from './qr.js?v=trial-0.6.0';
+import qrcode from './qr.js?v=trial-0.3.1';
 const short = (id) => id.slice(0, 4).toUpperCase();
 const time = (iso) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
 

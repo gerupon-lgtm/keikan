@@ -1,7 +1,7 @@
-const VERSION = 'trial-0.6.0';
+const VERSION = 'trial-0.3.1';
 const CACHE = `keikan-${VERSION}`;
 const Q = `?v=${VERSION}`;
-importScripts('./push-display.js?v=trial-0.6.0');
+importScripts('./push-display.js?v=trial-0.3.1');
 const FILES = ['./', `./style.css${Q}`, `./main.js${Q}`, `./version.js${Q}`, `./dates.js${Q}`, `./db.js${Q}`, `./fields.js${Q}`, `./config.js${Q}`, `./notify.js${Q}`, `./notify-view.js${Q}`, `./schedule.js${Q}`, `./actions-view.js${Q}`, `./link-view.js${Q}`, `./qr.js${Q}`, `./recovery.js${Q}`, `./recovery-view.js${Q}`, `./merge.js${Q}`, `./drive.js${Q}`, `./sync.js${Q}`, `./sync-view.js${Q}`,
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png'];
 

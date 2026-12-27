@@ -1,6 +1,6 @@
 // Google Driveとの同期の画面。状態、食い違いの選択、始めるときの確認。
-import { LABEL } from './merge.js?v=trial-0.6.0';
-import { formatYen, isoToField } from './dates.js?v=trial-0.6.0';
+import { LABEL } from './merge.js?v=trial-0.3.1';
+import { formatYen, isoToField } from './dates.js?v=trial-0.3.1';
 const time = (iso) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
 const again = (label = 'Googleに再接続') => `<button class="btn main small" data-act="sync-reconnect">${label}</button>`;
 /** 画面に出ている状態の目印。変わったときだけ描き直す。 */
