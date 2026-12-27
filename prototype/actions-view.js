@@ -1,7 +1,7 @@
 // 対応の画面。一覧と、通知を開いたときの両方で使う。
-import { actions, remaining, payState, deadlineDone, holidayUnknown, payOn } from './schedule.js?v=trial-0.3.0';
-import { todayJst, daysBetween, withWeekday, isoToField, formatYen } from './dates.js?v=trial-0.3.0';
-import { isPending } from './notify.js?v=trial-0.3.0';
+import { actions, remaining, payState, deadlineDone, holidayUnknown, payOn } from './schedule.js?v=trial-0.3.1';
+import { todayJst, daysBetween, withWeekday, isoToField, formatYen } from './dates.js?v=trial-0.3.1';
+import { isPending } from './notify.js?v=trial-0.3.1';
 
 const kindName = (c) => (c.direction === 'pay' ? '支払' : '受取');
 const monthName = (key) => `${+key.slice(0, 4)}年${+key.slice(5)}月分`;
