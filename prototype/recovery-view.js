@@ -1,7 +1,7 @@
 // 復旧用コードの保管と、すべての端末をなくしたときの復旧の画面。
-import { formatRecovery } from './recovery.js?v=trial-0.3.1';
-import { actions } from './schedule.js?v=trial-0.3.1';
-import { todayJst } from './dates.js?v=trial-0.3.1';
+import { formatRecovery } from './recovery.js?v=trial-0.6.1';
+import { actions } from './schedule.js?v=trial-0.6.1';
+import { todayJst } from './dates.js?v=trial-0.6.1';
 
 /** 復旧した直後。契約を確かめてもらうまで、通知は送らない。 */
 export function holdCard({ hold, contracts }) {

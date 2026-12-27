@@ -1,6 +1,6 @@
 // 対応と通知の計算。画面や保存に依存しない。
 // 通知サーバー（atoqueue の apps/api/src/schedules）と同じ決まりで計算する。
-import { NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.3.1';
+import { NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.6.1';
 
 // 内閣府「国民の祝日」公表分（2026-12-26 照合）。
 export const HOLIDAYS_THROUGH = '2027-12-31';
@@ -43,7 +43,7 @@ export function* payments(c) {
   for (let i = monthIndex(r.start); i <= until; i += r.everyMonths) yield { key: monthAt(i), date: shift(dayIn(monthAt(i), r.day), r.shift) };
 }
 export const holidayUnknown = (c, date) => (c.payShift || 'none') !== 'none' && date > HOLIDAYS_THROUGH;
-const counted = (c, date) => (c.payPeriods ?? []).some((p) => p.from <= date && (p.to === null || date < p.to));
+export const counted = (c, date) => (c.payPeriods ?? []).some((p) => p.from <= date && (p.to === null || date < p.to));
 const donePay = (c) => new Set(c.done?.pay ?? []);
 export const deadlineDone = (c) => !!c.deadline && c.done?.deadline === c.deadline;
 export const payOn = (c) => (c.payPeriods ?? []).at(-1)?.to === null;

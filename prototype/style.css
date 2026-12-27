@@ -133,3 +133,37 @@ input.check{width:7em;text-align:center;letter-spacing:.2em}
 .pickone{border-top:1px solid var(--line);padding:12px 0}
 .pickone dl{margin:0 0 10px}
 .pickone dd{overflow-wrap:anywhere}
+.linkbtn{text-decoration:none;color:inherit;display:inline-flex;align-items:center;justify-content:center}.linkbtn.main{color:#fff}
+.warn{background:var(--ambersoft);color:#5c3a00;font-size:14px;padding:10px 12px;border-radius:8px}
+/* 金額 */
+.tabs{display:flex;background:#e7edf6;border-radius:10px;padding:4px}
+.tabs button{border:0;background:none;border-radius:8px;padding:6px 18px;min-height:44px;font-weight:700;color:var(--sub)}
+.tabs button[aria-pressed=true]{background:#fff;color:var(--blue);box-shadow:0 0 0 1px #b9cdf6}
+.period{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:14px}
+.period .btn:not(.small){padding:4px 0;width:44px;font-size:20px;line-height:1}
+.sums{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:10px;margin-bottom:16px}
+.sums button{border:1px solid var(--line);background:#fff;border-radius:14px;padding:12px 10px;text-align:left;min-width:0}
+.missing+.missing{margin-top:10px}
+.sums span{display:block;font-size:14px;font-weight:700;color:var(--blue)}.sums [data-tone=receive] span{color:var(--green)}.sums [data-tone=net] span{color:#6b3fa0}
+.sums b{font-size:clamp(13px,3.7vw,24px);overflow-wrap:anywhere}
+.sums button[aria-pressed=true]{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue);background:var(--soft)}
+.bars{list-style:none;margin:0;padding:0}
+.bar{display:grid;grid-template-columns:6em 1fr minmax(5.5em,auto);gap:10px;align-items:center;width:100%;border:0;background:none;border-radius:8px;padding:6px 8px;min-height:44px;text-align:right}
+.bar:hover{background:#f8faff}.bar[aria-pressed=true]{background:var(--soft);font-weight:700}
+.when{text-align:right;white-space:nowrap}.when small{display:block;font-size:12px;line-height:1.2;color:var(--sub);font-weight:400}
+.when em{font-style:normal;font-size:12px;margin-left:4px;padding:0 5px;border-radius:5px;background:var(--blue);color:#fff}
+.track{height:12px;border-radius:6px;background:#e9eef6;overflow:hidden}
+.track i{display:block;height:100%;border-radius:6px;background:#4f7fe0}.track i[data-tone=receive]{background:#2a9d78}
+.tri3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;background:#f4f7fb;border-radius:10px;padding:12px;text-align:center;margin-bottom:10px}
+.tri3 dt{font-size:14px}.tri3 dd{font-size:clamp(14px,3.8vw,18px);font-weight:700}.tri3 .side{grid-column:1/-1;font-weight:700;font-size:14px;text-align:left}
+.rows.plain{display:block;border:0;border-radius:0}.rows.plain .row{padding:12px 4px}
+.headpick{display:flex;align-items:center;gap:10px;margin-bottom:10px}.headpick label{margin:0}.headpick select{width:auto}
+@media (min-width:900px){.split{display:grid;grid-template-columns:3fr 2fr;gap:16px;align-items:start}}
+/* 取り込み */
+.filepick{position:relative;display:inline-block;overflow:hidden;cursor:pointer}.filepick input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;font-size:0}
+.filepick:has(input:focus-visible){outline:3px solid #7aa2f7;outline-offset:2px}
+.irows{list-style:none;margin:0;padding:0}
+.irow{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.irow>div{flex:1;min-width:0}
+.irow input,.irow .mark{width:22px;height:22px;flex:none;margin:2px 0;text-align:center}.irow label{display:block}.irow small{color:var(--sub);font-weight:400}
+.errs{margin:4px 0 0;padding-left:1.2em;color:var(--red);font-size:14px}
+@media (max-width:399px){.nav{gap:0;padding-left:6px;padding-right:6px}.nav a{padding:8px 0;font-size:14px;white-space:nowrap}}

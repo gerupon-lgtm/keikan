@@ -1,6 +1,6 @@
 // 端末内データベース。契約と変更記録は必ず同じ処理で確定する。
-import { VERSION } from './version.js?v=trial-0.3.1';
-import { canonical, choose, pack, resolve, shared, stableId } from './merge.js?v=trial-0.3.1';
+import { VERSION } from './version.js?v=trial-0.6.1';
+import { canonical, choose, pack, resolve, shared, stableId } from './merge.js?v=trial-0.6.1';
 export const DB_NAME = 'keikan-trial';
 export const DB_VERSION = 2;
 let opening;
@@ -103,6 +103,24 @@ async function settle(t, id, log = true) {
   if (log) await req(t.objectStore('operations').put({ opId: `in-${head.opId}`, at: new Date().toISOString(), kind: head.kind === '自動で統合' ? '自動で統合' : '同期で反映', contractId: id, rev: next.rev, appVersion: VERSION }));
   return next;
 }
+/** 複数の契約を1つの処理で追加する。途中で失敗したら、1件も追加しない。 */
+export const addContracts = (list, { failForTest = false } = {}) => tx(ALL, 'readwrite', async (t) => {
+  const cs = t.objectStore('contracts'), os = t.objectStore('operations'), at = new Date().toISOString(), on = await syncValue(t, 'on');
+  let n = 0;
+  for (const { input, opId } of list) {
+    if (await req(os.get(opId))) continue;
+    const c = { ...input, createdAt: at, updatedAt: at };
+    if (on) {
+      await req(t.objectStore('ops').add({ opId, contractId: c.id, parents: [], at, kind: 'ファイルから登録', contract: c, state: 'new' }));
+      await settle(t, c.id, false);
+    } else await req(cs.add({ ...c, rev: 1 }));
+    await req(os.add({ opId, at, kind: 'ファイルから登録', contractId: input.id, rev: 1, appVersion: VERSION }));
+    n += 1;
+  }
+  if (failForTest) throw new Error('試験用に保存を失敗させました。');
+  await req(t.objectStore('meta').put({ key: 'ledger', fingerprint: fingerprint(await req(cs.getAll())), savedAt: at }));
+  return n;
+});
 function write(id, opId, decide, failForTest = false) {
   return tx(ALL, 'readwrite', async (t) => {
     const cs = t.objectStore('contracts'), os = t.objectStore('operations');

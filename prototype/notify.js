@@ -1,10 +1,10 @@
 // 通知の登録・予約・取消。契約の保存場所とは分け、通知側が失敗しても契約に影響させない。
 // サーバーへ渡すのは、端末の配信先・無作為な番号・日時だけ。
-import { KINDS, definition, openFrom, mergeDefinition, sameDefinition } from './schedule.js?v=trial-0.3.1';
-import { stableId } from './merge.js?v=trial-0.3.1';
-import { newRecoveryCode, parseRecovery } from './recovery.js?v=trial-0.3.1';
-import { toHalf } from './dates.js?v=trial-0.3.1';
-import { API_ORIGIN, APP_ID, NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.3.1';
+import { KINDS, definition, openFrom, mergeDefinition, sameDefinition } from './schedule.js?v=trial-0.6.1';
+import { stableId } from './merge.js?v=trial-0.6.1';
+import { newRecoveryCode, parseRecovery } from './recovery.js?v=trial-0.6.1';
+import { toHalf } from './dates.js?v=trial-0.6.1';
+import { API_ORIGIN, APP_ID, NOTIFICATION_KEY, ROUTE_KEY } from './config.js?v=trial-0.6.1';
 const NAME = 'keikan-trial-notify';
 const now = () => new Date().toISOString();
 let opening;

@@ -1,5 +1,5 @@
 // Google Driveのアプリ専用領域との通信。接続情報はこの画面のメモリにだけ置く。
-import { GOOGLE_CLIENT_ID, DRIVE_ORIGIN } from './config.js?v=trial-0.3.1';
+import { GOOGLE_CLIENT_ID, DRIVE_ORIGIN } from './config.js?v=trial-0.6.1';
 const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 const SPACE = 'appDataFolder';
 let token = null, until = 0, timer;

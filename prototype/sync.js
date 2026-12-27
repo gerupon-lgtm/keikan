@@ -1,7 +1,7 @@
 // 端末とDriveの間で、契約の変更を持ち寄る。先に端末へ保存し、Driveの失敗で契約の操作を止めない。
-import * as db from './db.js?v=trial-0.3.1';
-import * as drive from './drive.js?v=trial-0.3.1';
-import { lookalikes, pack, unpack } from './merge.js?v=trial-0.3.1';
+import * as db from './db.js?v=trial-0.6.1';
+import * as drive from './drive.js?v=trial-0.6.1';
+import { lookalikes, pack, unpack } from './merge.js?v=trial-0.6.1';
 const NAME = /^op-[0-9a-f-]{36}\.json$/;
 const failed = { tries: 0, at: 0, kind: '', message: '' };
 let running, expired = () => {};
